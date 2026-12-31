@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { download } from '../core/download.ts'
 
 /** Photographed by blender/surfaces.py. The order here is the layer order in the shaders. */
 const LAYERS = ['grass', 'forest', 'soil', 'rock', 'cobble', 'asphalt', 'wood', 'bark', 'plaster'] as const
@@ -33,8 +34,7 @@ vec3 surfC2(vec2 p, float l, vec2 dx, vec2 dy, vec3 avg){
 }`
 
 async function pixels(url: string, size: number): Promise<Uint8ClampedArray> {
-  const r = await fetch(url)
-  if (!r.ok) throw new Error(`${url}: ${r.status}`)
+  const r = await download(url)
   // Flipped, so v runs up the picture as it does in the shaders.
   const bmp = await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none', resizeWidth: size, resizeHeight: size, resizeQuality: 'high' })
   const cv = new OffscreenCanvas(size, size)
@@ -61,8 +61,7 @@ async function stack(suffix: 'c' | 'n', size: number, aniso: number): Promise<TH
 }
 
 async function picture(name: string, aniso: number, colour = true): Promise<THREE.Texture> {
-  const r = await fetch(`${import.meta.env.BASE_URL}textures/${name}.webp`)
-  if (!r.ok) throw new Error(`${name}: ${r.status}`)
+  const r = await download(`${import.meta.env.BASE_URL}textures/${name}.webp`)
   const t = new THREE.Texture(await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
   t.flipY = false
   t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace

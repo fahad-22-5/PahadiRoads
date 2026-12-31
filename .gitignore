@@ -10,3 +10,4 @@ blender/previews
 # Local copies
 backups
 .env*
+.vercel

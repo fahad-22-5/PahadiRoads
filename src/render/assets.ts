@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { BikeId, Paint } from '../bike/spec.ts'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { download } from '../core/download.ts'
 import { hazy } from './atmosphere.ts'
 import { detail } from './ground.ts'
 import type { Region } from '../world/regions.ts'
@@ -14,18 +15,25 @@ export interface Kit {
 }
 
 const files = new Map<string, Promise<Kit>>()
-let loader: GLTFLoader | null = null
+let tools: Promise<GLTFLoader> | null = null
+
+/** The model reader, with its unpacker. */
+function reader(): Promise<GLTFLoader> {
+  if (!tools) {
+    const part = async (file: string) => URL.createObjectURL(await (await download(`${import.meta.env.BASE_URL}draco/${file}`)).blob())
+    tools = Promise.all([part('draco_wasm_wrapper.js'), part('draco_decoder.wasm')]).then(([js, wasm]) => new GLTFLoader().setDRACOLoader(new DRACOLoader().setDecoderPath({ js, wasm })))
+    tools.catch(() => (tools = null))
+  }
+  return tools
+}
 
 /** Fetch a model file once. Regions and bikes load only when something asks for them. */
 export function loadKit(file: string): Promise<Kit> {
   let p = files.get(file)
   if (!p) {
-    if (!loader) {
-      const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`)
-      loader = new GLTFLoader().setDRACOLoader(draco)
-    }
     const url = `${import.meta.env.BASE_URL}models/${file}.glb`
-    p = loader.loadAsync(url).then((g) => {
+    const data = download(url).then((r) => r.arrayBuffer())
+    p = Promise.all([reader(), data]).then(([l, d]) => l.parseAsync(d, '')).then((g) => {
       const kit: Kit = { geo: {}, origin: {} }
       g.scene.updateMatrixWorld(true)
       g.scene.traverse((o) => {
