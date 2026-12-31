@@ -1,0 +1,12 @@
+node_modules
+dist
+*.log
+*.tsbuildinfo
+__pycache__
+
+# Pictures the Blender scripts draw for checking a model
+blender/previews
+
+# Local copies
+backups
+.env*
