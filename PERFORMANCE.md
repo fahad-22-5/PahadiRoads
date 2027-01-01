@@ -185,4 +185,6 @@ WebGL2. three 0.187 ships WebGPURenderer, but it runs neither the shader changes
 
 - The effects and both workers used to be files of their own. One lost on the way left an empty page, or the loading screen for good. They now come inside the main file, which is 722 kB packed instead of 706 kB in two. Low pays 132 kB for effects it does not use.
 - The page has its own loading screen, and a short script in `index.html` that waits for the connection and starts again, three times at most. Tested by cutting every connection for the code for 6 s: the build before stayed empty, this one said so and then started by itself.
+- A file whose line goes dead is continued from where it stopped, with a range request, instead of being started again. The halves are only joined when the server gives both the same mark. It gives up after 150 s without a byte for any file; before, four tries per file were the limit.
+- Measured on a local server that sends 2 MB/s for 5 s and then nothing for 11 s, over and over: the build before gave up with "could not be loaded", this one started riding after 88 s. On the live server, a bike file joined from two halves was the same as the whole, byte for byte.
 - `tests/start.test.ts` keeps the game in one file. Only the helper that thins models for phones still comes separately; without it the full models are used.

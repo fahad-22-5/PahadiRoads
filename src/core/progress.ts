@@ -5,8 +5,8 @@ export type Stage = 'files' | 'light' | 'road'
 
 /** Before the server has said how big everything is, a first ride is taken to be at least this many bytes. */
 const LEAST = 24e6
-/** For a file that does not say how big it is. */
-const GUESS = 2e5
+/** For a file that has not said how big it is: about the average. */
+const GUESS = 4.5e5
 
 export const progress = {
   stage: 'files' as Stage,
@@ -14,6 +14,8 @@ export const progress = {
   since: 0,
   got: 0,
   known: 0,
+  /** When anything last arrived, ms. */
+  moved: 0,
 }
 
 export function enter(stage: Stage, now = performance.now()) {
@@ -21,12 +23,17 @@ export function enter(stage: Stage, now = performance.now()) {
   progress.since = now
 }
 
-/** Keeps count of one download. */
-export function weigh(size: number) {
+/** Keeps count of one download, from the moment it is asked for. */
+export function weigh(size = 0) {
   let guess = size || GUESS
   let got = 0
   progress.known += guess
   return {
+    /** The server has said how big it is. */
+    size(bytes: number) {
+      progress.known += Math.max(bytes, got) - guess
+      guess = Math.max(bytes, got)
+    },
     add(bytes: number) {
       got += bytes
       progress.got += bytes
@@ -40,7 +47,12 @@ export function weigh(size: number) {
       progress.known += got - guess
       guess = got
     },
-    /** It was lost on the way and starts again, or never will. */
+    /** It starts again from nothing. */
+    again() {
+      progress.got -= got
+      got = 0
+    },
+    /** It will never come. */
     drop() {
       progress.got -= got
       progress.known -= guess

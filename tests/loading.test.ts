@@ -44,6 +44,18 @@ describe('the loading screen', () => {
     expect(row).toEqual([...row].sort((x, y) => x - y))
     expect(row.at(-1)).toBeLessThan(1)
   })
+  it('counts files that still wait for an answer, so that it does not stand still at the end', () => {
+    const all = Array.from({ length: 70 }, () => weigh())
+    for (const one of all.slice(0, 10)) one.size(8e5), one.add(8e5), one.end()
+    expect(share(0)).toBeLessThan(0.04 + 0.66 * 0.3)
+    for (const one of all.slice(10)) one.add(4.5e5), one.end()
+    expect(share(0)).toBeCloseTo(0.7)
+  })
+  it('leaves no download to a library, which would wait for ever on a dead line', () => {
+    const ktx = readFileSync('src/render/ktx.ts', 'utf8')
+    expect(ktx).toContain('setURLModifier')
+    expect(ktx).toContain("part('basis_transcoder.js'), part('basis_transcoder.wasm')")
+  })
   it('counts real downloads, and forgets what was lost on the way', async () => {
     let times = 0
     vi.stubGlobal('fetch', async () => {

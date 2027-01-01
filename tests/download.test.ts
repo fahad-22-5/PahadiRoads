@@ -59,14 +59,123 @@ describe('downloads', () => {
     expect(calls.length).toBe(2)
   })
 
-  it('gives up on a missing file at once, and on a dead line in the end', async () => {
+  it('gives up on a missing file at once, and on a broken server after a few tries', async () => {
     answer = () => new Response('', { status: 404 })
     await expect(download('/gone')).rejects.toThrow('404')
     expect(calls.length).toBe(1)
-    answer = () => Promise.reject(new Error('offline'))
-    const got = expect(download('/dead')).rejects.toThrow('offline')
-    await vi.advanceTimersByTimeAsync(5000)
+    answer = () => new Response('', { status: 503 })
+    const got = expect(download('/broken')).rejects.toThrow('503')
+    await vi.advanceTimersByTimeAsync(12000)
     await got
     expect(calls.length).toBe(5)
+  })
+
+  it('waits minutes for a dead line, and gives up in the end', async () => {
+    let over = ''
+    answer = () => Promise.reject(new Error('offline'))
+    download('/dead').catch((e: Error) => (over = e.message))
+    await vi.advanceTimersByTimeAsync(140000)
+    expect(over).toBe('')
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(over).toBe('offline')
+  })
+
+  it('carries on as soon as the line is back, however long it was gone', async () => {
+    let online = false
+    answer = (_, __, signal) => (online ? reply(signal, 2, 50) : Promise.reject(new Error('offline')))
+    const got = size(download('/a'))
+    await vi.advanceTimersByTimeAsync(120000)
+    online = true
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(await got).toBe(20)
+  })
+
+  describe('from a server that can send the rest of a file', () => {
+    const file = Uint8Array.from({ length: 1000 }, (_, i) => (i * 31) % 251)
+    let tag: string
+    let ranges: (string | null)[]
+    /** Each try brings `per` bytes, and then the line is cut. */
+    const serve = (per: number, over: { ranges?: boolean; tagged?: boolean; squeezed?: boolean } = {}) => {
+      tag = 'one'
+      ranges = []
+      vi.stubGlobal('fetch', async (_: string, o: RequestInit) => {
+        const range = new Headers(o.headers).get('range')
+        ranges.push(range)
+        const from = range && over.ranges !== false ? Number(/\d+/.exec(range)![0]) : 0
+        if (from >= file.length) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${file.length}` } })
+        const rest = file.slice(from, from + per)
+        const headers: Record<string, string> = { 'content-type': 'model/gltf-binary', 'content-length': String(file.length - from) }
+        // Squeezed answers carry a weak mark, the rest of a file a strong one.
+        if (over.tagged !== false) headers.etag = from ? `"${tag}"` : `W/"${tag}"`
+        if (from && over.squeezed) headers['content-encoding'] = 'br'
+        if (from) headers['content-range'] = `bytes ${from}-${file.length - 1}/${file.length}`
+        return new Response(new ReadableStream({
+          start(c) {
+            c.enqueue(rest)
+            if (from + per >= file.length) c.close()
+            else setTimeout(() => c.error(new TypeError('network')), 10)
+          },
+        }), { status: from ? 206 : 200, headers })
+      })
+    }
+    const fetched = async (p: Promise<Response>, ms = 60000) => {
+      const r = p.then(async (x) => ({ type: x.headers.get('content-type'), bytes: new Uint8Array(await x.arrayBuffer()) }))
+      r.catch(() => {})
+      await vi.advanceTimersByTimeAsync(ms)
+      return r
+    }
+
+    it('keeps what it has and asks only for the rest', async () => {
+      serve(150)
+      const got = await fetched(download('/a'))
+      expect(got.bytes).toEqual(file)
+      expect(got.type).toBe('model/gltf-binary')
+      expect(ranges).toEqual([null, 150, 300, 450, 600, 750, 900].map((n) => n && `bytes=${n}-`))
+    })
+    it('never glues two versions of a file together', async () => {
+      serve(600)
+      const p = download('/a')
+      await vi.advanceTimersByTimeAsync(5)
+      tag = 'two'
+      expect((await fetched(p)).bytes).toEqual(file)
+      expect(ranges.slice(0, 3)).toEqual([null, 'bytes=600-', null])
+    })
+    it('never continues with a squeezed half', async () => {
+      serve(600, { squeezed: true })
+      const p = download('/a')
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(ranges.slice(0, 3)).toEqual([null, 'bytes=600-', null])
+      serve(1000)
+      expect((await fetched(p)).bytes).toEqual(file)
+    })
+    it('starts again where the server marks nothing or cannot continue', async () => {
+      for (const over of [{ tagged: false }, { ranges: false }]) {
+        serve(600, over)
+        const p = download('/a')
+        await vi.advanceTimersByTimeAsync(100)
+        const at = ranges.length
+        expect(at).toBe(1)
+        serve(1000, over)
+        expect((await fetched(p)).bytes).toEqual(file)
+      }
+    })
+    it('takes a file as finished when only its ending was lost', async () => {
+      serve(1000)
+      const plain = fetch
+      let first = true
+      vi.stubGlobal('fetch', async (u: string, o: RequestInit) => {
+        if (!first) return plain(u, o)
+        first = false
+        await plain(u, o)
+        return new Response(new ReadableStream({
+          start(c) {
+            c.enqueue(file.slice())
+            setTimeout(() => c.error(new TypeError('network')), 10)
+          },
+        }), { headers: { etag: '"one"' } })
+      })
+      expect((await fetched(download('/a'))).bytes).toEqual(file)
+      expect(ranges).toEqual([null, 'bytes=1000-'])
+    })
   })
 })

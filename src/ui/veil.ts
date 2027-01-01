@@ -5,6 +5,8 @@ import { SIGNS } from '../world/words.ts'
 const veil = typeof document === 'undefined' ? null : document.getElementById('veil')
 
 const SAYS = { files: 'Fetching the mountains…', light: 'Waiting for the light…', road: 'Laying the road…' }
+/** Nothing has come through for this long, ms: time to say that it is the line. */
+const QUIET = 5000
 /** How long a road sign stays up, ms. */
 const READ = 4800
 
@@ -51,7 +53,8 @@ export function raise(again: boolean): () => void {
     const percent = Math.round(at * 100)
     number.textContent = `${percent}%`
     strip.setAttribute('aria-valuenow', String(percent))
-    const says = again ? 'Repainting the hills…' : SAYS[progress.stage]
+    const quiet = !again && progress.stage === 'files' && progress.moved > 0 && performance.now() - progress.moved > QUIET
+    const says = again ? 'Repainting the hills…' : !quiet ? SAYS[progress.stage] : navigator.onLine ? 'Weak signal in the hills. Still trying…' : 'No network here. Waiting for it to come back…'
     if (word.textContent !== says) word.textContent = says
   }
 

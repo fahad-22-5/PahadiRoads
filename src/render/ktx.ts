@@ -8,12 +8,14 @@ let tools: Promise<KTX2Loader> | null = null
 function reader(): Promise<KTX2Loader> {
   if (!tools) {
     const path = `${import.meta.env.BASE_URL}basis/`
-    // The loader fetches these two itself. Asking first means a stalled line is noticed, and leaves them in the cache.
-    tools = Promise.all([download(`${path}basis_transcoder.js`), download(`${path}basis_transcoder.wasm`)]).then(() => {
+    // The loader would fetch these two itself, and wait for ever on a dead line. It is handed what has already arrived.
+    const part = async (file: string) => [path + file, URL.createObjectURL(await (await download(path + file)).blob())] as const
+    tools = Promise.all([part('basis_transcoder.js'), part('basis_transcoder.wasm')]).then((parts) => {
+      const here = new Map(parts)
       // It only asks which formats are supported, so a throwaway context answers before the real one exists.
       const gl = document.createElement('canvas').getContext('webgl2')
       const has = (n: string) => !!gl?.getExtension(n)
-      const l = new KTX2Loader().setTranscoderPath(path)
+      const l = new KTX2Loader(new THREE.LoadingManager().setURLModifier((url) => here.get(url) ?? url)).setTranscoderPath(path)
       l.detectSupport({ extensions: { has, get: (n: string) => gl?.getExtension(n) }, capabilities: { isWebGL2: true } } as unknown as THREE.WebGLRenderer)
       gl?.getExtension('WEBGL_lose_context')?.loseContext()
       return l
