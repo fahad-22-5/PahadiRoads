@@ -7,6 +7,8 @@ import type { Mood } from './music.ts'
 import { MIX_RATE } from './samples.ts'
 import { type Sounds, wrap } from './sounds.ts'
 import type { Sample } from './synth.ts'
+// Inline, so that it arrives with the rest of the game or not at all.
+import SoundsWorker from './sounds.worker.ts?worker&inline'
 
 export interface Mix {
   volume: number
@@ -95,7 +97,7 @@ export class RideAudio {
     this.want = this.playing = spec.id
     this.asked.add(spec.id)
     document.addEventListener('visibilitychange', this.seen)
-    this.worker = new Worker(new URL('./sounds.worker.ts', import.meta.url), { type: 'module' })
+    this.worker = new SoundsWorker()
     this.worker.onmessage = (e: MessageEvent<{ id: string; out: Record<string, Sample> }>) => {
       const got = wrap(e.data.out)
       this.sounds ??= got

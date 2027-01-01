@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Component, lazy, Suspense, use, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Component, Suspense, use, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { covered } from './life/hull.ts'
 import { Look } from './bike/Look.ts'
@@ -18,6 +18,7 @@ import { spot, STEPS } from './core/lesson.ts'
 import { endLesson, KEEP_BEHIND, LOOKAHEAD, loop, origin, perf, ride, saveRide, school } from './core/ride.ts'
 import { Feel } from './core/rumble.ts'
 import { useUi, type CameraMode, type Quality } from './core/store.ts'
+import Effects from './Effects.tsx'
 import { Garage } from './garage/Garage.ts'
 import { loadRegion, loadRide, regionReady, rest } from './render/assets.ts'
 import { atmos, createSky } from './render/atmosphere.ts'
@@ -61,8 +62,6 @@ const TIERS: Record<Quality, { dpr: number; pixels: number; shadow: number; reac
 }
 /** Regions are fetched when the road ahead comes within this many metres of them. */
 const SIGHT = 2600
-
-const Effects = lazy(() => import('./Effects.tsx'))
 
 const CAMERAS: CameraMode[] = ['chase', 'handlebar', 'cinematic']
 
@@ -787,11 +786,7 @@ export function Scene() {
         </Suspense>
       </ModelGuard>
       <Watch />
-      {quality !== 'low' && (
-        <Suspense fallback={null}>
-          <Effects tier={quality} />
-        </Suspense>
-      )}
+      {quality !== 'low' && <Effects tier={quality} />}
       <Shutter quality={quality} />
     </Canvas>
   )

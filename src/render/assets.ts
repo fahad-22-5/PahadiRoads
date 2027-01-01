@@ -48,7 +48,8 @@ export function loadKit(file: string): Promise<Kit> {
         kit.origin[o.name] = o.getWorldPosition(new THREE.Vector3())
         for (const m of [o.material].flat()) m.dispose()
       })
-      if (light && HEAVY.has(file)) await (await import('./lighten.ts')).lighten(Object.values(kit.geo), 0.34, 0.012)
+      // Without its helper the bike keeps all its triangles, which is heavier for a phone but better than no bike.
+      if (light && HEAVY.has(file)) await import('./lighten.ts').then((m) => m.lighten(Object.values(kit.geo), 0.34, 0.012)).catch((e: unknown) => console.warn(e))
       return kit
     })
     // A dropped connection should not poison the cache for the rest of the visit.

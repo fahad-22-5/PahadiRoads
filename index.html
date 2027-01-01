@@ -8,13 +8,50 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Pahadi Roads" />
+    <script>
+      // If the game itself gets lost on the way, wait for the connection and start again instead of leaving an empty page.
+      addEventListener('error', function lost(e) {
+        var url = e.target && (e.target.src || (e.target.rel === 'stylesheet' && e.target.href))
+        if (!url || !/^(SCRIPT|LINK)$/.test(e.target.tagName)) return
+        removeEventListener('error', lost, true)
+        var say = function (text) {
+          var p = document.getElementById('start')
+          if (p) p.textContent = text
+        }
+        var tries = 0
+        var again = function () {
+          say('The connection dropped. Trying again…')
+          // Any answer will do, even "not there": that means a newer version is out, and a fresh page knows where it is.
+          fetch(url, { cache: 'reload' }).then(function (r) { return r.arrayBuffer() }).then(function () {
+            var times = 0
+            try {
+              times = +(sessionStorage.getItem('pahadi-start') || 0) + 1
+              sessionStorage.setItem('pahadi-start', times)
+            } catch (_) { times = 9 }
+            if (times > 3) say('The game could not be loaded. Check your connection, then refresh the page.')
+            else location.reload()
+          }, function () {
+            if (++tries < 30) setTimeout(again, 2000)
+            else say('The game could not be loaded. Check your connection, then refresh the page.')
+          })
+        }
+        if (document.readyState === 'loading') addEventListener('DOMContentLoaded', again)
+        else again()
+      }, true)
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/180.png" />
     <title>Pahadi Roads</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%237a2f22'/><path d='M3 25 12 9l5 8 4-5 8 13z' fill='%23f3d9a0'/></svg>" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Until the game has arrived. React puts the real thing in its place. -->
+      <div style="position:fixed;inset:0;padding:9vh 24px 0;text-align:center;color:#fff3d6;background:linear-gradient(#5f93b8,#e6d3a8 62%,#b98a52);font:600 18px/1.5 system-ui,sans-serif;text-shadow:0 1px 2px rgb(60 25 10/.55)">
+        <div style="font:400 clamp(46px,9vw,112px)/1 Georgia,serif">Pahadi Roads</div>
+        <p id="start" role="status">Rolling out the bike…</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

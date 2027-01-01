@@ -7,7 +7,7 @@ import { Grade } from './render/Grade.ts'
 import { Lens } from './render/Lens.ts'
 import { Wet } from './render/Wet.ts'
 
-/** Fetched on its own, because the lowest tier does without and phones should not have to download it. */
+/** Part of the main file although the lowest tier does without: fetched on its own, it left a blank page whenever it got lost on the way. */
 export default function Effects({ tier }: { tier: Quality }) {
   const high = tier !== 'medium'
   const ultra = tier === 'ultra'

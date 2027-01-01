@@ -3,6 +3,8 @@ import { groundMaterial } from '../render/ground.ts'
 import { MAX_LEVEL, TILE_SIZE, type TileData } from './tileBuilder.ts'
 import { TileBatch, type Slot } from './TileBatch.ts'
 import type { WorkerRequest } from './terrain.worker.ts'
+// Inline, so that it arrives with the rest of the game or not at all.
+import TerrainWorker from './terrain.worker.ts?worker&inline'
 import { STEP, type GenState, type World } from './World.ts'
 
 interface Tile {
@@ -65,7 +67,7 @@ export class TileManager {
     // After the trees and road, which hide much of it: its shader is the costly one.
     this.batch.renderOrder = 2
     this.group.add(this.batch)
-    this.worker = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' })
+    this.worker = new TerrainWorker()
     this.worker.onmessage = (e) => {
       const job = this.jobs.get(e.data.id)
       this.jobs.delete(e.data.id)

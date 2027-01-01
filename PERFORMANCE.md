@@ -162,3 +162,9 @@ No feature has been cut or shortened.
 ## Renderer
 
 WebGL2. three 0.187 ships WebGPURenderer, but it runs neither the shader changes made through `onBeforeCompile`, which every material here depends on, nor the `postprocessing` library. Moving would mean rewriting all of them before it could be judged, and the slice is within its budget without it.
+
+## Losing the connection while loading
+
+- The effects and both workers used to be files of their own. One lost on the way left an empty page, or the loading screen for good. They now come inside the main file, which is 722 kB packed instead of 706 kB in two. Low pays 132 kB for effects it does not use.
+- The page has its own loading screen, and a short script in `index.html` that waits for the connection and starts again, three times at most. Tested by cutting every connection for the code for 6 s: the build before stayed empty, this one said so and then started by itself.
+- `tests/start.test.ts` keeps the game in one file. Only the helper that thins models for phones still comes separately; without it the full models are used.
