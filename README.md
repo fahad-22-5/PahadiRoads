@@ -2,7 +2,7 @@
 
 An endless motorcycle ride through the Indian hills, in the browser. No score and no finish line: just the road, the weather and five bikes, from Kasol and Spiti to Sikkim, Darjeeling, Meghalaya and Munnar.
 
-Built with React, three.js and TypeScript. The models and textures are made by the Blender scripts in `blender/`, and all sound and music is synthesised while you ride.
+Built with React, three.js and TypeScript. The bikes, rider and buildings are modelled by the Blender scripts in `blender/`. Ground, rock, road and trees come from photographed CC0 originals, and the far mountains from real heights, both listed in [CREDITS.md](CREDITS.md). All sound and music is synthesised while you ride. [PERFORMANCE.md](PERFORMANCE.md) has the frame times.
 
 ## Run it
 
@@ -30,6 +30,12 @@ Then open the address it prints. `npm run build` makes a production build in `di
 
 A controller and touch screens work too.
 
+## Manual mode
+
+Settings has three ways to ride: Easy, Semi (you change gear) and Manual, with a real clutch that can stall. Manual needs a controller or a keyboard. It comes with a two-minute lesson, optional help such as anti-stall, and buttons and keys you can change.
+
+How each bike pulls, revs and bites is set in `src/bike/drive.ts`.
+
 ## Rebuild the models
 
 Needs Blender 5.3. Set `BLENDER` if it is not on your path.
@@ -37,4 +43,12 @@ Needs Blender 5.3. Set `BLENDER` if it is not on your path.
 ```sh
 bash blender/run.sh                          # everything
 bash blender/run.sh classic350 -- --no-render  # one model, without preview pictures
+```
+
+The photographed ground, rock, plants and shop goods start from originals that are not kept here (about 3.6 GB). Do this first: houses and stalls are stocked with the goods:
+
+```sh
+node tools/fetch-scans.mjs && node tools/fetch-dem.mjs
+for s in scan_surfaces scan_rocks scan_plants horizon wares; do bash blender/run.sh $s; done
+node tools/ktx2.mjs                            # packs the pictures for the graphics card
 ```

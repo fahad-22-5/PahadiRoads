@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>Signs</title>
+<!-- Paints the signboards of cafes, homestays and stalls, a mural, and a kitchen seen through a hatch. Everything is drawn here; no business is real. Open through the dev server, then run save(url). -->
+<body data-at="/tools/wares.json" style="margin:0;background:#777"><canvas id="c" width="2048" height="2048" style="width:100vmin"></canvas>
+<script type="module">
+import { word, rose, leaf, lotus, hills, g, rnd, HI, SIGN, Y, R, G, B, P, W, K, T, O, box, fill } from './brush.js'
+const SLAB = '"Rockwell", "Georgia", serif', SANS = '"Gill Sans MT", "Trebuchet MS", sans-serif', HAND = '"Segoe Print", "Comic Sans MS", cursive'
+const flat = { edge: 0, drop: 0 }
+/** Boards nailed side by side, then painted over: the joints still show. */
+function board(w, h, c, rim, rows = 2) {
+  fill(c, 0, 0, w, h)
+  for (let i = 0; i < 260; i++) { const y = rnd() * h; fill(rnd() < 0.5 ? 'rgba(0,0,0,.05)' : 'rgba(255,240,210,.05)', rnd() * w * 0.7, y, 40 + rnd() * w * 0.4, 1 + rnd() * 1.6) }
+  for (let i = 1; i < rows; i++) { fill('rgba(0,0,0,.45)', 0, (h * i) / rows - 1, w, 2); fill('rgba(255,255,255,.10)', 0, (h * i) / rows + 1, w, 1) }
+  if (rim) { g.strokeStyle = rim; g.lineWidth = Math.max(4, h * 0.05); g.strokeRect(h * 0.05, h * 0.05, w - h * 0.1, h * 0.9) }
+}
+const two = (w, h, hi, en, c, c2, size = 0.62, split = 0.32) => { word(hi, w * split * 0.55, h * 0.54, h * size * 0.86, c2, { ...flat, font: HI, w: w * split * 0.92 }); word(en, w * (split + (1 - split) * 0.48), h * 0.54, h * size, c, { drop: 'rgba(0,0,0,.6)', edge: 0, font: SLAB, w: w * (1 - split) * 0.90 }) }
+box('deodar', (w, h) => { board(w, h, '#5d2a22', '#c79a4a'); word('Deodar Café', w / 2, h * 0.52, h * 0.66, '#ecdcb0', { drop: 'rgba(0,0,0,.6)', edge: 0, font: SLAB, w: w * 0.62 }); for (const s of [-1, 1]) for (let i = 0; i < 4; i++) { g.fillStyle = '#8fae74'; const x = w / 2 + s * (w * 0.41), y = h * (0.22 + i * 0.16), r = 9 + i * 7; g.beginPath(); g.moveTo(x, y - 16); g.lineTo(x + r, y + 10); g.lineTo(x - r, y + 10); g.fill() } })
+box('trout', (w, h) => { board(w, h, '#2c5a5c', '#d9c48a'); word('Trout & Chai', w / 2 + 30, h * 0.52, h * 0.64, '#efe2bd', { drop: 'rgba(0,0,0,.55)', edge: 0, font: SLAB, w: w * 0.6 }); g.fillStyle = '#e0b25a'; g.beginPath(); g.ellipse(92, h / 2, 52, 17, -0.1, 0, 7); g.fill(); g.beginPath(); g.moveTo(140, h / 2); g.lineTo(166, h / 2 - 22); g.lineTo(162, h / 2 + 18); g.fill(); g.fillStyle = K; g.beginPath(); g.arc(60, h / 2 - 2, 4, 0, 7); g.fill() })
+box('rooms', (w, h) => { board(w, h, '#d8d0b8', '#7a2a22', 1); word('कमरा उपलब्ध है', w / 2, h * 0.32, h * 0.34, '#7a2a22', { ...flat, font: HI }); word('ROOMS · HOT WATER', w / 2, h * 0.72, h * 0.32, '#23406a', { ...flat, font: SANS, w: w * 0.86 }) })
+box('parvati', (w, h) => { board(w, h, '#c2953f', '#5a2018', 1); two(w, h, 'पार्वती व्यू', 'PARVATI VIEW HOMESTAY', '#4a1712', '#4a1712', 0.56, 0.26) })
+box('batasia', (w, h) => { board(w, h, '#c99c2c', '#1d1d1b', 1); word('बतासिया', w / 2, h * 0.28, h * 0.34, '#1d1d1b', { ...flat, font: HI }); word('BATASIA', w / 2, h * 0.68, h * 0.42, '#1d1d1b', { ...flat, font: SANS, bold: 800 }); word('7407 FT.', w * 0.87, h * 0.86, h * 0.13, '#1d1d1b', { ...flat, font: SANS }) })
+box('wifi', (w, h) => { fill('#e5dfcd', 0, 0, w, h); word('FREE WIFI', w / 2, h * 0.32, h * 0.34, '#1b4480', { ...flat, font: HAND, w: w * 0.86 }); word('(sometimes)', w / 2, h * 0.72, h * 0.26, '#8a2a22', { ...flat, font: HAND, w: w * 0.8 }) })
+box('kanchan', (w, h) => { board(w, h, '#2b4d3c', null, 1); word('KANCHAN TEA ESTATE', w * 0.5, h * 0.53, h * 0.66, '#e4ddc6', { ...flat, font: SANS, bold: 800, w: w * 0.82 }); for (const s of [-1, 1]) { leaf(w / 2 + s * w * 0.44, h * 0.62, 50, -1.1, '#8fae5a'); leaf(w / 2 + s * w * 0.44, h * 0.62, 50, -2.0, '#a8c26a') } })
+box('omelette', (w, h) => { board(w, h, '#94291f', '#e0b84a', 1); word('चाय · मैगी · ऑमलेट', w * 0.27, h * 0.52, h * 0.48, '#f0d98a', { ...flat, font: HI, w: w * 0.44 }); word('CHAI MAGGI OMLET', w * 0.74, h * 0.53, h * 0.44, '#f2e8cf', { ...flat, font: SANS, bold: 800, w: w * 0.44 }) })
+box('stopboard', (w, h) => { fill('#3b2c20', 0, 0, w, h) })
+box('tashi', (w, h) => { board(w, h, '#28476b', '#d2a83e', 1); word('TASHI HOMESTAY', w / 2, h * 0.36, h * 0.38, '#f0e4c2', { ...flat, font: SLAB, w: w * 0.84 }); word('ཁྱེད་རང་ལ་བཀྲ་ཤིས', w / 2, h * 0.74, h * 0.26, '#e0b84a', { ...flat, font: '"Microsoft Himalaya", serif', w: w * 0.6 }) })
+box('khasi', (w, h) => { board(w, h, '#3a5a34', '#dcd3b4', 2); word('KA JINGSHAI HOMESTAY', w / 2, h * 0.38, h * 0.34, '#efe6c8', { ...flat, font: SLAB, w: w * 0.86 }); word('Rice · Jadoh · Tea', w / 2, h * 0.74, h * 0.26, '#e0c468', { ...flat, font: HAND, w: w * 0.6 }) })
+box('momo', (w, h) => { board(w, h, '#a8322a', '#efe0b4', 2); word('MOMO · THUKPA', w / 2, h * 0.38, h * 0.40, '#f4e9cc', { ...flat, font: SANS, bold: 800, w: w * 0.8 }); word('मोमो  थुक्पा  चाय', w / 2, h * 0.76, h * 0.28, '#f0cf6a', { ...flat, font: HI, w: w * 0.7 }) })
+box('kerala', (w, h) => { board(w, h, '#e2d6b2', '#3d6a3a', 1); word('ചായക്കട', w / 2, h * 0.34, h * 0.42, '#7a2018', { ...flat, font: '"Nirmala UI", sans-serif' }); word('TEA · SPICES', w / 2, h * 0.76, h * 0.28, '#2c5530', { ...flat, font: SANS, bold: 800, w: w * 0.7 }) })
+box('frieze', (w, h) => { fill('#6e1f1a', 0, 0, w, h); fill('#c9973a', 0, 0, w, 5); fill('#c9973a', 0, h - 5, w, 5); for (let i = 0; i < 32; i++) { const x = 32 + i * 64; if (i % 2) lotus(x, h * 0.72, 24); else rose(x, h / 2, 22, '#25528a', '#e6dcc0', 8, '#c9973a'); fill('#2c6a4e', x - 33, 8, 3, h - 16) } })
+/** The dark inside of a kitchen: steel plates in their rack, tiffins, a flame-blackened wall. */
+box('kitchen', (w, h) => {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1b1511'); gr.addColorStop(1, '#3a2b20'); g.fillStyle = gr; g.fillRect(0, 0, w, h)
+  for (let r = 0; r < 3; r++) {
+    const y = 78 + r * 80; fill('#5b4128', 0, y, w, 7); fill('#1a120c', 0, y + 7, w, 6)
+    let x = 8
+    while (x < w - 50) {
+      const k = Math.floor(rnd() * 4), s = 22 + rnd() * 26
+      const metal = g.createLinearGradient(x, 0, x + s, 0); metal.addColorStop(0, '#55524c'); metal.addColorStop(0.3, '#d8d4c8'); metal.addColorStop(0.55, '#8b877c'); metal.addColorStop(1, '#3a3834')
+      if (k === 0) { g.fillStyle = metal; g.fillRect(x, y - s * 1.2, s, s * 1.2); fill('rgba(0,0,0,.4)', x, y - s * 0.62, s, 2); fill('#b9b5a9', x - 1, y - s * 1.25, s + 2, 3) }
+      else if (k === 1) for (let i = 0; i < 6; i++) { g.strokeStyle = i % 2 ? '#c9c5b8' : '#77736a'; g.lineWidth = 2; g.beginPath(); g.ellipse(x + 8 + i * 6, y - 24, 7, 24, 0.14, 0, 7); g.stroke() }
+      else if (k === 2) { g.fillStyle = ['#9a3a24', '#c98a2a', '#54682c', '#7a4a22'][Math.floor(rnd() * 4)]; g.fillRect(x + 3, y - s * 1.1, s - 6, s * 1.1); fill('rgba(255,255,255,.35)', x + 6, y - s, 3, s * 0.8); fill('#8a1f1a', x + 1, y - s * 1.28, s - 2, s * 0.18) }
+      else { g.fillStyle = metal; g.beginPath(); g.ellipse(x + s / 2, y - 13, s / 2, 13, 0, 0, 7); g.fill(); fill('#c9c5b8', x - 2, y - 26, s + 4, 3) }
+      x += (k === 1 ? 46 : s) + 6 + rnd() * 10
+    }
+  }
+})
+/** A wall somebody with time and leftover paint has been at. */
+box('mural', (w, h) => {
+  fill('#d9d0ba', 0, 0, w, h); hills(0, 0, w, h)
+  for (let i = 0; i < 9; i++) rose(40 + i * 86, h - 24 - (i % 2) * 14, 16, i % 2 ? P : O, W, 7)
+  for (let i = 0; i < 26; i++) { const x = rnd() * w; fill('rgba(70,58,40,.18)', x, rnd() * 60, 2 + rnd() * 5, 50 + rnd() * 160) }
+})
+g.globalCompositeOperation = 'source-atop'
+for (let i = 0; i < 2600; i++) { const x = rnd() * 2048, y = 1280 + rnd() * 570, r = 2 + rnd() * rnd() * 30; const q = g.createRadialGradient(x, y, 0, x, y, r); const c = rnd() < 0.55 ? '60,44,30' : '230,215,185'; q.addColorStop(0, `rgba(${c},${0.06 + rnd() * 0.12})`); q.addColorStop(1, `rgba(${c},0)`); g.fillStyle = q; g.fillRect(x - r, y - r, r * 2, r * 2) }
+for (let i = 0; i < 900; i++) { const x = rnd() * 2048, y = 1280 + rnd() * 570, s = 1 + rnd() * 5; g.fillStyle = `rgba(${rnd() < 0.5 ? '84,66,48' : '214,204,180'},${0.25 + rnd() * 0.4})`; g.beginPath(); g.ellipse(x, y, s * (1 + rnd() * 2), s * 0.5, rnd() * 0.5, 0, 7); g.fill() }
+window.ready = true
+</script>

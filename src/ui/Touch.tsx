@@ -112,7 +112,7 @@ function Pedals() {
 export function Touch() {
   const show = useUi((s) => s.device === 'touch' && !s.title && !s.loading && !s.menu && !s.garage && !s.places && !s.photo && !s.passport && !s.rest)
   const tilting = useUi((s) => s.steering === 'tilt')
-  const manual = useUi((s) => s.gearbox === 'manual')
+  const manual = useUi((s) => s.riding !== 'easy')
   const auto = useUi((s) => s.auto)
   const touching = useUi((s) => s.device === 'touch')
 

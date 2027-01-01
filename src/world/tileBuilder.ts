@@ -1,4 +1,4 @@
-import { clamp, noise2, rngFrom, smoothstep } from './noise.ts'
+import { clamp, lerp, noise2, rngFrom, smoothstep } from './noise.ts'
 import { linear, paintAt, type SiteKind, type TreeKind } from './regions.ts'
 import type { World } from './World.ts'
 
@@ -29,6 +29,7 @@ const H = new Float32Array(B * B)
 const D = new Float32Array(B * B)
 const NAT = new Float32Array(B * B)
 const PAD = new Float32Array(B * B)
+const WET = new Float32Array(B * B)
 const col: [number, number, number] = [0, 0, 0]
 const enum L { grass, forest, soil, rock, cobble, snow }
 const part = [0, 0, 0, 0, 0, 0]
@@ -55,7 +56,9 @@ export function buildTile(world: World, level: number, ix: number, iz: number): 
       H[k] = world.height(x0 + (i - 1) * cell, z0 + (j - 1) * cell, cell)
       D[k] = world.lastDist
       NAT[k] = world.lastNatural
-      PAD[k] = Math.min(world.lastPad + 1, world.lastPath + 0.4)
+      WET[k] = world.lastWater
+      // Along a stream there is wet rock, not swept earth.
+      PAD[k] = Math.min(world.lastPad + 1, world.lastPath < world.lastWater ? world.lastPath + 0.4 : 999)
     }
   }
   const position = new Float32Array(TILE_VERTS * 3)
@@ -105,21 +108,25 @@ export function buildTile(world: World, level: number, ix: number, iz: number): 
       mix(P.soil, C.bare * smoothstep(-0.75, 0.15, fine * 0.7 + broad * 0.6), L.soil)
       mix(P.pebble, C.bare * smoothstep(0.1, 0.62, broad - fine * 0.4) * 0.7, L.cobble)
     }
-    mix(P.forestFloor, world.forest(x, z) * (1 - smoothstep(C.treeline, C.treeline + 140, rel)) * 0.92, L.forest)
+    const deepWood = Math.max(0, world.stretch(z)) * smoothstep(75, 40, D[k])
+    mix(P.forestFloor, Math.max(world.forest(x, z), deepWood * 0.9) * (1 - smoothstep(C.treeline, C.treeline + 140, rel)) * 0.92, L.forest)
     mix(P.grassDry, smoothstep(C.treeline - 30, C.treeline + 150, rel) * 0.55, L.grass)
     mix(P.rock, smoothstep(C.crest, C.crest + 240, rel + broad * 90) * 0.8, L.rock)
-    const steep = smoothstep(0.8 - 0.21 * C.lush, 0.6 - 0.18 * C.lush, up + fine * 0.06)
+    // Moss and roots hold the banks together under old trees.
+    const lush = Math.max(C.lush, deepWood * 0.85)
+    const held = Math.max(deepWood, lush * 0.9)
+    const steep = smoothstep(0.8 - 0.21 * lush, 0.6 - 0.18 * lush, up + fine * 0.06)
     mix(fine > 0.05 ? P.rock : P.rockDark, steep * 0.94, L.rock)
     mix(P.snow, smoothstep(C.snowline, C.snowline + 140, rel + broad * 80 + fine * 40) * smoothstep(0.42, 0.66, up), L.snow)
     const d = D[k]
     if (d < 34) {
       const worked = smoothstep(0.8, 3.5, Math.abs(h - NAT[k])) * smoothstep(34, 20, d)
       // Blasting leaves bare grey rock where it is steep, loose earth where it is not.
-      mix(P.soil, worked * (h < NAT[k] ? 0.7 : 0.4) * (0.7 + 0.3 * fine) * (1 - steep * 0.8), L.soil)
-      mix(broad + fine * 0.5 > 0 ? P.rock : P.rockDark, worked * steep * 0.9, L.rock)
+      mix(P.soil, worked * (h < NAT[k] ? 0.7 : 0.4) * (0.7 + 0.3 * fine) * (1 - steep * 0.8) * (1 - held * 0.7), L.soil)
+      mix(broad + fine * 0.5 > 0 ? P.rock : P.rockDark, worked * steep * 0.9 * (1 - held * 0.45), L.rock)
       mix(P.soil, smoothstep(9.5, 6, d) * 0.75, L.soil)
     }
-    let tea = C.tea > 0.01 && rel > 16 && d > 9.5 && PAD[k] > 5 ? world.tea(x, z) * smoothstep(0.7, 0.78, up) * smoothstep(9.5, 11, d) : 0
+    let tea = C.tea > 0.01 && rel > 16 && d > 9.5 && PAD[k] > 5 && WET[k] > 5 ? world.tea(x, z) * smoothstep(0.7, 0.78, up) * smoothstep(9.5, 11, d) : 0
     if (Math.abs(x - world.centre(z)) < 40) tea = 0
     mix(P.tea, tea, L.grass)
     extra[v * 4] = tea * 255
@@ -129,6 +136,7 @@ export function buildTile(world: World, level: number, ix: number, iz: number): 
     if (d < roadPaint) mix(ASPHALT, 0.95, L.soil)
     // Swept earth around buildings and along footpaths.
     if (PAD[k] < 5) mix(P.soil, smoothstep(4.5, 1.2, PAD[k] + fine) * 0.85, L.soil)
+    if (WET[k] < 9) mix(P.rockDark, smoothstep(6.5, 2, WET[k] + fine * 2.5) * 0.92, L.rock)
     if (rel < 14) {
       const u = Math.abs(x - world.centre(z)) + fine * 4
       mix(P.pebble, smoothstep(30, 21, u), L.cobble)
@@ -181,12 +189,12 @@ export function tileIndex(): Uint16Array {
 
 /** Everything instanced over the landscape. The number stored per item indexes this list. */
 export const SCATTER = [
-  'deodar1', 'deodar2', 'pine1', 'birch1', 'broad1', 'euc1', 'bamboo1', 'palm1', 'boulder_b', 'driftwood', 'home_brown', 'home_blue',
+  'deodar1', 'deodar2', 'pine1', 'birch1', 'broad1', 'euc1', 'bamboo1', 'palm1', 'broad2', 'boulder_b', 'driftwood', 'home_brown', 'home_blue',
   'cafe_deodar', 'cafe_river', 'guesthouse', 'bridge', 'prayer_flags', 'woodpile',
   'home_spiti', 'gompa', 'chorten', 'home_sikkim', 'monastery', 'darchog', 'cottage', 'tea_factory', 'station', 'home_khasi', 'root_bridge', 'home_kerala', 'stall',
   'chai_stall', 'dhaba', 'temple', 'viewpoint',
 ] as const satisfies readonly (SiteKind | TreeKind | 'boulder_b' | 'driftwood')[]
-export const TREES = 8
+export const TREES = 9
 /** From this tree on, leaves come from the second sheet. */
 export const SOUTHERN = 4
 export const STRIDE = 7
@@ -198,7 +206,7 @@ export interface Home { x: number; y: number; z: number; yaw: number; size: numb
 export function hamlet(world: World, ix: number, iz: number): Home[] {
   const homes: Home[] = []
   const luck = rngFrom(world.seed, ix, iz, 6)
-  if (luck() >= 0.16) return homes
+  if (luck() >= world.journey.mix((iz + 0.5) * TILE_SIZE, (r) => r.hamlets)) return homes
   const count = 5 + Math.floor(luck() * 6)
   for (let n = 0; n < count * 3 && homes.length < count; n++) {
     const lx = 10 + luck() * 108
@@ -272,26 +280,35 @@ export function buildScatter(world: World, ix: number, iz: number): Float32Array
       const u = Math.abs(x - world.centre(z))
       if (u < 27) continue
       const cover = world.journey.coverAt(z)
-      const chance = cover.stray + world.forest(x, z) * 0.8 + cover.bank * smoothstep(95, 45, u)
-      if (pick > chance) continue
+      const stretch = world.stretch(z)
+      const deep = Math.max(0, stretch)
+      let chance = cover.stray + world.forest(x, z) * 0.8 + cover.bank * smoothstep(95, 45, u)
+      if (pick > Math.max(chance, deep * 0.9)) continue
       const h = world.height(x, z)
       const d = world.lastDist
       const roadY = world.lastRoadY
-      if (d < 11.5 || world.lastPad < 5.5 || world.lastPath < 3.5) continue
+      if (deep > 0) chance = Math.max(chance, deep * 0.9 * smoothstep(75, 40, d))
+      else if (stretch < 0) chance *= 1 + stretch * 0.8 * smoothstep(110, 60, d)
+      if (pick > chance) continue
+      if (d < 11.5 - 2.3 * deep || world.lastPad < 5.5 || world.lastPath < 3.5) continue
       if (homes.some((q) => Math.hypot(q.x - lx, q.z - lz) < 8.5)) continue
       const floor = world.floor(z)
       // Keep the view open on the valley side of the road, most of all beside the river.
-      if (d < 60 && h < roadY - 1.5 && pick > chance * (roadY - floor < 32 ? 0.14 : 0.3)) continue
+      if (d < 60 && h < roadY - 1.5 && pick > chance * lerp(roadY - floor < 32 ? 0.14 : 0.3, 0.85, deep)) continue
       const rel = h - floor
       if (rel > cover.treeline + size * 130) continue
       const slope = Math.abs(world.height(x + 2, z) - h) + Math.abs(world.height(x, z + 2) - h)
-      if (slope > 3) continue
+      // Nothing with leaves on grows where the road is dug out of the snow.
+      if (slope > 3 || (d < 160 && world.drifts(z) > 0.02)) continue
       const alt = 1 - 0.45 * smoothstep(250, 560, rel)
       // One sort by the water, another on the lower slopes, the forest proper above.
       const wet = smoothstep(80, 34, u) * 0.75
       const piney = 0.12 + 0.34 * smoothstep(230, 60, rel)
       const { trees } = world.journey.either(z, (sort * 7.3) % 1)
-      const kind = sort < wet ? trees.wet : sort < wet + (1 - wet) * piney ? trees.low : trees.main[tint < 0.45 ? 1 : tint > 0.8 ? 2 : 0] ?? trees.main[0]
+      // Here and there a whole stand has turned gold among the evergreens.
+      const gold = trees.grove && noise2(x / 74, z / 74, world.seed + 76) > 0.42 && tint < 0.8
+      const shade = trees.tea && cover.tea > 0.01 && world.tea(x, z) > 0.5
+      const kind = shade ? trees.tea! : gold ? trees.grove! : sort < wet ? trees.wet : sort < wet + (1 - wet) * piney ? trees.low : trees.main[tint < 0.45 ? 1 : tint > 0.8 ? 2 : 0] ?? trees.main[0]
       out.push(lx, h - 0.3 - slope * 0.15, lz, (0.55 + size * size * 0.66) * alt, yaw, tint, K[kind])
     }
   }

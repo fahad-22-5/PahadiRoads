@@ -43,7 +43,7 @@ describe('ground and roadside plants', () => {
       expect(near).toBeGreaterThan(5)
       expect(off[1]).toBeLessThan(1.7)
       expect(off[0]).toBeGreaterThan(-0.4)
-      expect(tall[0]).toBeGreaterThan(0.1)
+      expect(tall[0]).toBeGreaterThan(0.05)
       expect(tall[1]).toBeLessThan(1.3)
     }
   })

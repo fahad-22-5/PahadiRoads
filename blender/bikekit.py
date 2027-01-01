@@ -32,6 +32,8 @@ def arc(axle, r, deg, x=0.0):
 
 def fender(k, axle, R, half, a0, a1, valance, n, stripes=True, col=WHITE, finish=gloss):
     prof = [(-half, -valance), (-half * 0.98, -valance * 0.45), (-half * 0.8, -0.004), (-half * 0.42, 0.008), (0, 0.0125)]
+    if Kit.hero > 1:
+        prof, n = [(p.x, p.y) for p in catmull([(x, y, 0) for x, y in prof], 3)], n * 4
     prof = prof + [(-x, y) for x, y in reversed(prof[:-1])]
 
     def grid(off, reverse, prof=prof):
@@ -53,6 +55,10 @@ def fender(k, axle, R, half, a0, a1, valance, n, stripes=True, col=WHITE, finish
     k.add(v, f, col, **finish)
     v, f = grid(-0.004, False, prof[::2])
     k.add(v, f, BLACK, rough=0.8)
+    if Kit.hero > 1:
+        # The edge is rolled over a wire.
+        for s in (-1, 1):
+            k.tube([arc(axle, R - valance * (0.45 + 0.55 * min(1, min(t, 1 - t) * 9)), a0 + (a1 - a0) * t, s * half * (0.99 if 0.1 < t < 0.9 else 0.96)) for t in [i / 40 for i in range(41)]], 0.0026, col, 4, **finish)
     if not stripes:
         return
     # Hand-lined stripes either side of the crown.
@@ -68,6 +74,8 @@ def wheel(name, axle, R, w, disc_side, style='wire', spokes=32, rim_col=CHROME, 
     X = (1, 0, 0)
     y, z = axle[1], axle[2]
     rim = R - w * sidewall
+    if Kit.hero > 1:
+        return fine_wheel(k, axle, R, w, disc_side, rim, spokes + 4, rim_col, rim_fin, disc)
     k.lathe([(rim + 0.004, -w * 0.36), (rim + 0.022, -w * 0.48), (R - w * 0.27, -w * 0.5), (R - 0.016, -w * 0.37), (R - 0.003, -w * 0.15),
              (R, 0), (R - 0.003, w * 0.15), (R - 0.016, w * 0.37), (R - w * 0.27, w * 0.5), (rim + 0.022, w * 0.48), (rim + 0.004, w * 0.36)], (0, y, z), X, RUBBER, 44, **(dict(rough=0.92) if knobs else tyre))
     # Blocky tread for rough roads.
@@ -108,6 +116,125 @@ def wheel(name, axle, R, w, disc_side, style='wire', spokes=32, rim_col=CHROME, 
     bolts(k, (dx + disc_side * 0.003, y, z), X if disc_side > 0 else (-1, 0, 0), 0.047, 5, 0.006, 0.006)
     k.tube([arc(c, rim - 0.012, 45), arc(c, rim - 0.045, 45)], [0.0042, 0.0034], BLACK, 5, rough=0.5)
     return k.build(origin=axle, ao=0.35, ground=False, ao_dist=0.12)
+
+
+def round_(r, n, x=0.0, y=0.0, a0=0.0):
+    return [(x + r * math.cos(a0 + i / n * TAU), y + r * math.sin(a0 + i / n * TAU)) for i in range(n)]
+
+
+def cog(n, r, tooth, steps=6):
+    """Outline of a sprocket: rounded valleys where the rollers sit."""
+    out = []
+    for i in range(n * steps):
+        a = i / (n * steps) * TAU
+        c = math.cos(a * n)
+        out.append(((r + tooth * (max(0, c) ** 0.6 - max(0, -c) ** 0.8 * 0.6)) * math.cos(a), (r + tooth * (max(0, c) ** 0.6 - max(0, -c) ** 0.8 * 0.6)) * math.sin(a)))
+    return out
+
+
+def fine_wheel(k, axle, R, w, disc_side, rim, spokes, rim_col, rim_fin, disc):
+    """A wire wheel to be looked at from a hand's breadth."""
+    X = (1, 0, 0)
+    c = (0, axle[1], axle[2])
+    side = [(rim + 0.004, -0.36), (rim + 0.012, -0.44), (rim + 0.022, -0.485), (rim + 0.034, -0.49), (rim + 0.036, -0.502), (rim + 0.040, -0.502), (rim + 0.042, -0.492), (R - w * 0.30, -0.5), (R - w * 0.18, -0.478),
+            (R - 0.017, -0.40), (R - 0.010, -0.31), (R - 0.0045, -0.20), (R - 0.001, -0.09)]
+    k.lathe([(r, x * w) for r, x in side] + [(R, 0)] + [(r, -x * w) for r, x in side[::-1]], c, X, RUBBER, 44, **tyre)
+    # Rim: rolled lips, a deep well between them.
+    lip = [(rim + 0.010, -0.37), (rim + 0.0125, -0.385), (rim + 0.0115, -0.405), (rim + 0.006, -0.408), (rim + 0.001, -0.395), (rim - 0.004, -0.36), (rim - 0.008, -0.29), (rim - 0.010, -0.16), (rim - 0.0125, -0.05)]
+    k.lathe([(r, x * w) for r, x in lip] + [(r, -x * w) for r, x in lip[::-1]], c, X, rim_col, 44, **rim_fin)
+    k.lathe([(0, -0.066), (0.012, -0.066), (0.013, -0.060), (0.024, -0.060), (0.026, -0.052), (0.034, -0.050), (0.057, -0.049), (0.059, -0.047), (0.059, -0.043), (0.057, -0.041), (0.040, -0.036), (0.034, -0.026), (0.032, 0),
+             (0.034, 0.026), (0.040, 0.036), (0.057, 0.041), (0.059, 0.043), (0.059, 0.047), (0.057, 0.049), (0.034, 0.050), (0.026, 0.052), (0.024, 0.060), (0.013, 0.060), (0.012, 0.066), (0, 0.066)], c, X, ALLOY, 20, rough=0.3, metal=0.9)
+    for i in range(spokes):
+        a = i / spokes * 360
+        s = 1 if i % 2 else -1
+        lead = 34 if (i // 2) % 2 else -34
+        inner = arc(c, 0.053, a, s * 0.050)
+        out = arc(c, rim - 0.012, a + lead * 0.62, s * 0.008)
+        d = (out - inner).normalized()
+        k.tube([arc(c, 0.053, a, s * 0.040), inner, inner + d * 0.012, out], 0.0019, CHROME, 3, caps=False, **chrome)
+        k.tube([out - d * 0.018, out - d * 0.016, out + d * 0.004], [0.0026, 0.0033, 0.0036], ALLOY, 3, caps=False, **alloy)
+        k.ball(arc(c, 0.053, a, s * 0.0385), 0.0036, CHROME, 4, 3, **chrome)
+    dx = disc_side * 0.07
+    face = (disc_side, 0, 0)
+    # Brake disc, drilled right through, floating on a black carrier.
+    holes = [round_(disc - 0.048, 60)]
+    for i in range(36):
+        a = i / 36 * TAU
+        r = disc - 0.036 + (i % 3) * 0.0125
+        holes.append(round_(0.0031, 8, r * math.cos(a), r * math.sin(a)))
+    k.cut(round_(disc, 90), holes, 0.0045, (dx, c[1], c[2]), face, 0xb4b4b2, bevel=0.0005, rough=0.26, metal=0.92)
+    star = []
+    for i in range(120):
+        t = (i / 120 * 6) % 1
+        star.append(((0.066 + (disc - 0.106) * max(0, math.cos((t - 0.5) * TAU)) ** 0.5) * math.cos(i / 120 * TAU), (0.066 + (disc - 0.106) * max(0, math.cos((t - 0.5) * TAU)) ** 0.5) * math.sin(i / 120 * TAU)))
+    k.cut(star, [round_(0.030, 24)] + [round_(0.0085, 10, 0.066 * math.cos(q / 6 * TAU), 0.066 * math.sin(q / 6 * TAU)) for q in range(6)], 0.006, (dx, c[1], c[2]), face, BLACK, bevel=0.0012, **black)
+    for i in range(6):
+        k.cyl(arc(c, disc - 0.045, i * 60 + 30, dx), X, 0.0065, 0.0085, ALLOY, 10, bevel=0.0012, **alloy)
+    bolts(k, (dx + disc_side * 0.003, c[1], c[2]), face, 0.047, 5, 0.006, 0.006)
+    k.tube([arc(c, rim - 0.012, 45), arc(c, rim - 0.016, 45), arc(c, rim - 0.043, 45), arc(c, rim - 0.047, 45)], [0.0062, 0.004, 0.0034, 0.0044], BLACK, 6, rough=0.5)
+    if k.name == 'rear_wheel':
+        sprocket(k, c)
+    return k.build(origin=axle, ao=0.45, ground=False, ao_dist=0.12)
+
+
+CHAIN_X, TEETH, PITCH = 0.082, 38, 0.0159
+REAR_R = PITCH / (2 * math.sin(math.pi / TEETH))
+
+
+def sprocket(k, c):
+    """It turns with the wheel, so it belongs to it."""
+    holes = [round_(0.030, 24)] + [round_(0.0145, 16, 0.063 * math.cos(q / 5 * TAU), 0.063 * math.sin(q / 5 * TAU)) for q in range(5)]
+    k.cut(cog(TEETH, REAR_R, 0.0042), holes, 0.0065, (CHAIN_X, c[1], c[2]), (1, 0, 0), 0x57544f, bevel=0.0009, rough=0.42, metal=0.85)
+    bolts(k, (CHAIN_X + 0.003, c[1], c[2]), (1, 0, 0), 0.041, 5, 0.0062, 0.006, 36)
+
+
+def fine_chain(b, axr, front, teeth=15):
+    """Every link of it, round both sprockets."""
+    r1, r0 = REAR_R, PITCH / (2 * math.sin(math.pi / teeth))
+    P, Q = Vector((axr[2], axr[1])).to_3d(), Vector((front[1], front[0])).to_3d()
+    d = Q - P
+    L = d.length
+    base, lean = math.atan2(d.y, d.x), math.asin((r1 - r0) / L)
+    path = []
+    n0 = Vector((math.cos(base + math.pi / 2 - lean), math.sin(base + math.pi / 2 - lean), 0))
+    n1 = Vector((math.cos(base - math.pi / 2 + lean), math.sin(base - math.pi / 2 + lean), 0))
+    for i in range(60):
+        path.append(P + n0 * r1 + (Q + n0 * r0 - P - n0 * r1) * i / 60)
+    a0, a1 = base + math.pi / 2 - lean, base - math.pi / 2 + lean
+    path += [Q + Vector((math.cos(a0 + (a1 - a0) * i / 24), math.sin(a0 + (a1 - a0) * i / 24), 0)) * r0 for i in range(24)]
+    # The lower run hangs a little slack.
+    for i in range(60):
+        t = i / 60
+        path.append(Q + n1 * r0 + (P + n1 * r1 - Q - n1 * r0) * t - Vector((0, 0.010 * math.sin(t * math.pi), 0)))
+    a2, a3 = a1, a0 - TAU
+    path += [P + Vector((math.cos(a2 + (a3 - a2) * i / 48), math.sin(a2 + (a3 - a2) * i / 48), 0)) * r1 for i in range(49)]
+    run = [0.0]
+    for p, q in zip(path, path[1:]):
+        run.append(run[-1] + (q - p).length)
+    n = round(run[-1] / PITCH / 2) * 2
+    def at(s):
+        s = (s % n) / n * run[-1]
+        i = max(0, next((j for j, v in enumerate(run) if v >= s), len(run) - 1) - 1)
+        return path[i].lerp(path[i + 1], (s - run[i]) / max(run[i + 1] - run[i], 1e-9))
+    for i in range(n):
+        p, q = at(i), at(i + 1)
+        u = (q - p).normalized()
+        v = Vector((-u.y, u.x, 0))
+        wide = 0.0098 if i % 2 else 0.0074
+        for s in (-1, 1):
+            out = []
+            for m in range(12):
+                a = m / 12 * TAU + TAU / 24
+                e = q if math.cos(a) > 0 else p
+                out.append(e + u * (math.cos(a) * 0.0068) + v * (math.sin(a) * (0.0068 if abs(math.sin(a)) < 0.9 else 0.0060)))
+            x0, x1 = CHAIN_X + s * wide, CHAIN_X + s * (wide - 0.0016)
+            vs = [(x0, o.y, o.x) for o in out] + [(x1, o.y, o.x) for o in out]
+            fs = [list(range(12)), list(range(12, 24))[::-1]] + [[j, 12 + j, 12 + (j + 1) % 12, (j + 1) % 12] for j in range(12)]
+            b.add(vs, [f if s < 0 else f[::-1] for f in fs], 0x5c5750 if i % 2 else 0x4c4843, rough=0.42, metal=0.8)
+        b.lathe([(0, -0.0108), (0.0028, -0.0108), (0.0028, 0.0108), (0, 0.0108)], (CHAIN_X, p.y, p.x), (1, 0, 0), 0x6b655d, 3, rough=0.4, metal=0.85)
+        b.lathe([(0.0050, -0.0056), (0.0050, 0.0056)], (CHAIN_X, p.y, p.x), (1, 0, 0), 0x3b3733, 4, rough=0.5, metal=0.7)
+    # The little one it is driven by.
+    b.cut(cog(teeth, r0, 0.0042), [round_(0.010, 12)], 0.007, (CHAIN_X, front[0], front[1]), (1, 0, 0), 0x57544f, bevel=0.0009, rough=0.45, metal=0.85)
 
 
 class Tank:
@@ -164,8 +291,10 @@ class Tank:
 
 def pad(b, secs, col, seg=12, **kw):
     """Upholstery: rings of (z, half width, top, bottom)."""
-    q = catmull([(s[1], s[2], s[3]) for s in secs], 2)
-    zz = catmull([(s[0], 0, 0) for s in secs], 2)
+    if Kit.hero > 1:
+        seg = 36
+    q = catmull([(s[1], s[2], s[3]) for s in secs], 6 if Kit.hero > 1 else 2)
+    zz = catmull([(s[0], 0, 0) for s in secs], 6 if Kit.hero > 1 else 2)
     rr = []
     for a, z in zip(q, zz):
         ring = []
@@ -216,7 +345,24 @@ def plate(b, at, tilt, text, z_off=0.0055):
 
 def blinker(k, s, stem, at, r=0.022):
     k.tube([(s * stem[0], stem[1], stem[2]), (s * at[0], at[1], at[2])], 0.006, BLACK, 5, **fr)
-    k.ball((s * (at[0] + 0.01), at[1], at[2]), (r, r, r * 1.1), AMBER, 16, 8, rough=0.25)
+    k.ball((s * (at[0] + 0.01), at[1], at[2]), (r, r, r * 1.1), AMBER, 16, 8, rough=0.25, signal=True)
+
+
+FEET = []
+
+
+def feet(gear, brake):
+    """Gear lever and back brake pedal: each a line of points from the shaft it turns on to the toe. Kits of their own, because boots move them."""
+    FEET.clear()
+    for name, pts, r in (('gear_lever', gear, 0.006), ('brake_pedal', brake, 0.007)):
+        k = Kit(name, 0.8)
+        k.tube(pts, r, CHROME, 5, **chrome)
+        x, y, z = pts[-1]
+        if name == 'gear_lever':
+            k.cyl((x + 0.012, y, z), (1, 0, 0), 0.0085, 0.044, RUBBER, 8, rough=0.9)
+        else:
+            k.box((0.036, 0.008, 0.03), (x, y + 0.004, z), RUBBER, x=-12, rough=0.85)
+        FEET.append(k.build(origin=pts[0], ao=0.0))
 
 
 def pegs(b, y, z, x=0.178, rear=None):
@@ -226,8 +372,8 @@ def pegs(b, y, z, x=0.178, rear=None):
         if rear:
             b.cyl((s * (x - 0.013), rear[0], rear[1]), (1, 0, 0), 0.0115, 0.08, RUBBER, 8, rough=0.9)
             b.tube([(s * 0.1, rear[0] + 0.06, rear[1] + 0.07), (s * (x - 0.05), rear[0], rear[1])], 0.0085, BLACK, 5, **fr)
-    b.tube([(x - 0.038, y + 0.02, z), (x - 0.02, y + 0.02, z + 0.11), (x - 0.008, y + 0.027, z + 0.145)], 0.006, CHROME, 5, **chrome)
-    b.tube([(-x + 0.048, y + 0.005, z + 0.01), (-x - 0.012, y - 0.007, z + 0.11), (-x - 0.022, y + 0.005, z + 0.15)], 0.007, CHROME, 5, **chrome)
+    feet([(x - 0.038, y + 0.02, z), (x - 0.02, y + 0.02, z + 0.11), (x - 0.008, y + 0.034, z + 0.145)],
+         [(-x + 0.048, y + 0.005, z + 0.01), (-x - 0.012, y - 0.007, z + 0.11), (-x - 0.01, y + 0.002, z + 0.145)])
 
 
 def chain(b, axr, z0, y0, x=0.082):
@@ -608,9 +754,9 @@ def finish(name, b, f, wf, wr, h, t, pivot, hl, lp, fit, clock, extras, ao=0.62)
     tail = t.build(origin=tuple(lp))
     needle, face, up = clock
     levers = fit['bars'].levers
-    bare = [body, fork, wf, wr, head, tail, needle] + levers
-    budget(name, bare, 15000)
-    budget(name + ' with every add-on', bare + extras, 17500)
+    bare = [body, fork, wf, wr, head, tail, needle] + levers + FEET
+    budget(name, bare, 120000 if Kit.hero > 1 else 15000)
+    budget(name + ' with every add-on', bare + extras, 140000 if Kit.hero > 1 else 17500)
     # The rider is a model of their own; the bike only marks the places where the two touch.
     seat, roll = fit['seat'], fit['roll']
     marks = dict(seat=(0, *seat), roll=(0, *roll), grip=fit['bars'].centre, grip_end=fit['bars'].end, peg=fit['peg'], knee=(fit['knee'], 0, 0), dial=face, dial_up=face + up)
@@ -627,11 +773,15 @@ def finish(name, b, f, wf, wr, h, t, pivot, hl, lp, fit, clock, extras, ao=0.62)
         spots.append(e)
     for o in (wf, head, needle, *levers):
         parent(o, fork)
-    parent(tail, body)
+    for o in (tail, *FEET):
+        parent(o, body)
     if '--no-render' not in sys.argv:
         bike = [body, fork, wr]
         preview(f'{name}_side.png', bike, az=-90, el=4, size=(1000, 680))
         preview(f'{name}_34.png', bike, az=-38, el=12, size=(1000, 760))
         preview(f'{name}_left.png', bike + extras, az=60, el=10, size=(1000, 760))
         preview(f'{name}_view.png', bike, az=180, el=38, target=(0, 1.06, 0.36), dist=0.95, size=(1100, 800), lens=38)
-    export(f'{name}.glb', bare + spots + extras, uv=14)
+    glass = [o for o in bpy.data.objects if o.name == 'glass']
+    for o in glass:
+        parent(o, fork)
+    export(f'{name}.glb', bare + glass + spots + extras, uv=14)

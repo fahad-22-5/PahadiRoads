@@ -16,29 +16,64 @@ export const atmos = {
   /** Extra mist lying along the river. */
   uPool: { value: 0 },
   uValleyY: { value: 0 },
+  /** Cloud on the mountainsides: how high above the river it lies, how deep it is, how much there is, and how much of the sun its shadows take. */
+  uBank: { value: new THREE.Vector4(250, 150, 0, 0) },
   uTime: { value: 0 },
   /** Strength of lit windows and lamps. */
   uGlow: { value: 0.35 },
+  /** 0 by day, 1 in the dark. */
+  uNight: { value: 0 },
   uWet: { value: 0 },
   uRain: { value: 0 },
   uSnow: { value: 0 },
   uWind: { value: 0.25 },
   /** Floating origin, wrapped, so patterns stay put when the origin moves. */
   uOrigin: { value: new THREE.Vector2() },
-  /** The region's own character: far ranges and their snow, Kangchenjunga, moss on rock, river colours. */
-  uRange: { value: 1 },
-  uAlps: { value: 1 },
+  /** The region's own character: Kangchenjunga, moss on rock, river colours, and the colours of its ground. */
   uMassif: { value: 0 },
   uMoss: { value: 1 },
   uDeep: { value: new THREE.Vector3(0.04, 0.098, 0.09) },
   uShoal: { value: new THREE.Vector3(0.155, 0.185, 0.15) },
+  uStone: { value: new THREE.Vector3() },
+  uEarth: { value: new THREE.Vector3() },
+  uCanopy: { value: new THREE.Vector3() },
+  uPetals: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
+  /** How freely flowers grow, how strongly the rock is banded, and how surely plants hold on to steep ground. */
+  uGrow: { value: new THREE.Vector3(1, 0, 0) },
+  /** The real skyline round the region (blender/horizon.py), how far it has risen out of the haze, and how much air is in between. */
+  uHillC: { value: null as THREE.Texture | null },
+  uHillN: { value: null as THREE.Texture | null },
+  uRise: { value: 0 },
+  uYonder: { value: 0.27 },
+  /** How high above the river land kilometres away may stand, so that one region's peaks do not look in on another. */
+  uLow: { value: 1e5 },
 }
 
 /** Value noise that repeats every 64 units. */
-const NOISE_GLSL = /* glsl */ `
+export const NOISE_GLSL = /* glsl */ `
 float th(vec2 p){ p = mod(p, 64.); p = fract(p*vec2(.1031,.1130)); p += dot(p, p.yx+33.33); return fract((p.x+p.y)*p.x*7.); }
 float tn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(th(i),th(i+vec2(1,0)),f.x), mix(th(i+vec2(0,1)),th(i+vec2(1,1)),f.x), f.y); }`
+
+/** What the air and the sky look like in any direction. */
+export const SKY_GLSL = /* glsl */ `
+vec3 hazeColor(vec3 dir){
+  float s = max(dot(normalize(vec3(dir.x, dir.y*.5, dir.z)), uSunDir), 0.);
+  // Away from the sun the air scatters blue; it only turns gold when looked through towards the light.
+  vec3 cool = mix(uHorizon, uZenith, .56);
+  vec3 c = mix(cool, uHorizon, smoothstep(-.2, .9, s));
+  return mix(c, uSunTint, .42*pow(s, 6.)) * (1. + .5*pow(s, 14.));
+}
+vec3 skyColor(vec3 dir){
+  return mix(hazeColor(dir), uZenith, smoothstep(0., .62, pow(clamp(dir.y, 0., 1.), .72)));
+}`
+
+/** Eyes and cameras lose colour in the dark, reds first, and what is left looks blue. Lamplight keeps its own. */
+export const DARK_GLSL = /* glsl */ `
+vec3 darkened(vec3 c, float night){
+  float l = dot(c, vec3(.09, .60, .31));
+  return mix(c, l*vec3(.70, .92, 1.42), night*.60*(1. - smoothstep(.03, .22, l)));
+}`
 
 /** Every fragment shader in the world gets this block, including the noise. */
 export const ATMOS_GLSL = /* glsl */ `
@@ -46,15 +81,14 @@ uniform vec3 uSunDir; uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 
 uniform float uHaze; uniform float uMist; uniform float uPool; uniform float uValleyY; uniform float uTime;
 uniform float uWet; uniform float uRain; uniform float uSnow; uniform vec2 uOrigin; uniform float uGlow;
 ${NOISE_GLSL}
-vec3 hazeColor(vec3 dir){
-  float s = max(dot(normalize(vec3(dir.x, dir.y*.5, dir.z)), uSunDir), 0.);
-  vec3 cool = mix(uHorizon, uZenith, .34);
-  vec3 c = mix(cool, uHorizon, smoothstep(-.2,.7,s));
-  return mix(c, uSunTint, .55*pow(s, 5.)) * (1. + .35*pow(s, 14.));
-}
-vec3 skyColor(vec3 dir){
-  return mix(hazeColor(dir), uZenith, smoothstep(0., .62, pow(clamp(dir.y, 0., 1.), .72)));
-}
+// The same noise in steps of 256 m.
+float broad(vec2 p){ p /= 256.; vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); vec4 k = mod(vec4(i, i+1.), 16.);
+  return mix(mix(th(k.xy),th(k.zy),f.x), mix(th(k.xw),th(k.zw),f.x), f.y); }
+${SKY_GLSL}
+#ifdef TONE_MAPPING
+uniform float uNight;
+${DARK_GLSL}
+#endif
 float hazeAmount(vec3 cam, vec3 p){
   float d = distance(cam, p);
   // Average haze density along the ray; it pools in the valley.
@@ -64,6 +98,11 @@ float hazeAmount(vec3 cam, vec3 p){
   // Drifting banks of mist.
   if (uMist > .01) dens *= 1. + uMist*1.5*(tn((p.xz + uOrigin)*.015625 + vec2(uTime*.025, uTime*.01)) - .5);
   return 1. - exp(-pow(d * dens, 1.18));
+}
+// Air takes the blue out of what lies behind it first, and puts blue of its own in front.
+vec3 through(vec3 c, vec3 dir, float amount){
+  vec3 lost = 1. - pow(vec3(1. - amount), vec3(.80, 1., 1.38));
+  return mix(c, hazeColor(dir), lost);
 }`
 
 type Shader = { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> }
@@ -94,13 +133,13 @@ export function hazy<T extends THREE.Material>(mat: T, key = '', patch?: (s: Sha
         vHazeP = (modelMatrix * hazeP).xyz;`)
     s.fragmentShader = s.fragmentShader
       // Ahead of <common>, so that patches adding code after it can use the noise and sky.
-      .replace('#include <common>', `varying vec3 vHazeP;\nvarying float vUpN;\n${ATMOS_GLSL}\n#include <common>`)
+      .replace('#include <common>', `varying vec3 vHazeP;\nvarying float vUpN; uniform vec4 uBank; float sleek = 1.;\n${ATMOS_GLSL}\n#include <common>`)
       // On triangles smaller than a pixel, multisampling extrapolates vertex colours past their
       // range; unclamped, distant trees sparkle with black and white specks.
       .replace('#include <color_fragment>', `#include <color_fragment>
         diffuseColor.rgb = clamp(diffuseColor.rgb, 0., 1.5);
         ${land ? `
-        diffuseColor.rgb *= 1. - .3*uWet*(1. - uSnow);
+        diffuseColor.rgb *= 1. - ${land === 'ground' ? '.44' : '.3'}*uWet*(1. - uSnow);
         if (uSnow > .01) {
           // Snow settles on the heights first, and on level ground before slopes.
           float lies = clamp(uSnow*(1. + max(vHazeP.y - uValleyY, 0.)*.006), 0., 1.);
@@ -114,14 +153,32 @@ export function hazy<T extends THREE.Material>(mat: T, key = '', patch?: (s: Sha
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.74,.79,.87), lies);
         }` : ''}`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        float yonder = distance(cameraPosition, vHazeP);
+        if (uBank.w > .01 && yonder > 130.) {
+          // Shadows of clouds wander over the slopes. The road near the rider is left in the light.
+          vec2 cs = vHazeP.xz + uOrigin + uTime*vec2(2.6, 1.4);
+          float dark = smoothstep(.50, .66, broad(cs)*.72 + tn(cs*.015625)*.28)*uBank.w*smoothstep(130., 620., yonder);
+          reflectedLight.directDiffuse *= 1. - dark; reflectedLight.directSpecular *= 1. - dark;
+        }
         {
           // At night, white paint right in front of a lamp would burn out; eyes ease it down instead.
           float glare = max(max(reflectedLight.directDiffuse.r, reflectedLight.directDiffuse.g), reflectedLight.directDiffuse.b);
           reflectedLight.directDiffuse /= 1. + max(0., glare - .55)*.95*smoothstep(1., 1.7, uGlow);
         }`)
       .replace('#include <tonemapping_fragment>', `
-        gl_FragColor.rgb = mix(max(gl_FragColor.rgb, 0.), hazeColor(normalize(vHazeP - cameraPosition)), hazeAmount(cameraPosition, vHazeP));
+        gl_FragColor.rgb = through(max(gl_FragColor.rgb, 0.), normalize(vHazeP - cameraPosition), hazeAmount(cameraPosition, vHazeP));
+        #ifdef TONE_MAPPING
+          gl_FragColor.rgb = darkened(gl_FragColor.rgb, uNight);
+        #endif
         #include <tonemapping_fragment>`)
+    if (land === 'ground') s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `
+        if (uWet > .05 && uSnow < .9 && yonder < 90.) {
+          // Wet stone and mud catch the sky where they are seen at a slant.
+          vec3 look = normalize(vHazeP - cameraPosition), wn = normalize((vec4(normal, 0.)*viewMatrix).xyz), r = reflect(look, wn);
+          float slant = pow(1. - clamp(dot(-look, wn), 0., 1.), 4.);
+          outgoingLight = mix(outgoingLight, skyColor(r)*smoothstep(-.15, .35, r.y), (.035 + .42*slant)*uWet*(1. - uSnow)*smoothstep(90., 40., yonder)*.75*sleek);
+        }
+        #include <opaque_fragment>`)
     patch?.(s)
   }
   mat.customProgramCacheKey = () => `hazy-${key}${land ? `-${land}` : ''}`
@@ -143,14 +200,13 @@ export function createSky(): THREE.Mesh {
       }`,
     fragmentShader: /* glsl */ `
       varying vec3 vDir;
-      uniform vec3 uMoonDir; uniform vec3 uLit; uniform float uStars; uniform float uCover; uniform float uRange; uniform float uAlps; uniform float uMassif;
+      uniform vec3 uMoonDir; uniform vec3 uLit; uniform float uStars; uniform float uCover; uniform float uMassif; uniform float uRise; uniform float uYonder;
+      uniform sampler2D uHillC; uniform sampler2D uHillN;
       ${ATMOS_GLSL}
       float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
       float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
         return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
       float fbm(vec2 p){ float a=.5, s=0.; for(int i=0;i<5;i++){ s+=a*vn(p); p=p*2.03+17.1; a*=.5; } return s; }
-      float ridge(vec2 c, float f){ float a=.5, s=0.; vec2 p=c*f;
-        for(int i=0;i<5;i++){ float n=1.-abs(vn(p)*2.-1.); s+=a*n*n; p=p*2.1+3.7; a*=.47; } return s; }
       vec3 h33(vec3 p){ p = fract(p*vec3(.1031,.1030,.0973)); p += dot(p, p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
       vec3 stars(vec3 d, float n, float rare){
         vec3 q = d*n, c = floor(q), h = h33(c + 7.);
@@ -207,68 +263,38 @@ export function createSky(): THREE.Mesh {
           float wisp = smoothstep(.50, .86, fbm(vec2(q.x*.35 + q.y*.15, q.y*1.1 - q.x*.25)*1.6 + warp*.5 + 40.))*smoothstep(.08, .35, d.y);
           c = mix(c, vec3(1.02,1.0,.98)*uLit, wisp*.30*(1. - m)*(1. - uCover));
         }
-        // Far ranges, painted back to front so they read as layered silhouettes.
-        vec2 az = normalize(d.xz);
-        if (uMassif > .01 && d.y < .36 && d.z > 0.) {
-          // Kangchenjunga: five summits standing clear above everything, up the valley and a little to the left.
-          float a = atan(d.x, d.z) - .34;
-          float top = max(max(.232 - .60*abs(a), .196 - .50*abs(a + .155)), max(.182 - .46*abs(a - .19), .150 - .34*abs(a + .36)));
-          top = max(top, max(.128 - .30*abs(a - .42), .085 - .10*abs(a)));
-          top += (ridge(vec2(a*2.2 + 4., 1.3), 7.) - .5)*.030 + (vn(vec2(a*70., 2.)) - .5)*.007;
-          top *= mix(.6, 1., uMassif);
-          float cover = smoothstep(top + .0011, top - .0011, d.y)*smoothstep(0., .3, uMassif);
-          if (cover > 0.) {
-            float fall = top - d.y;
-            // Ribs lean away from the summits, and break up on the way down.
-            float lean = a > -.06 ? a - .02 : a + .155;
-            vec2 at = vec2(a*1.25 + lean*fall*2.6, fall*.62 + 3.) + (vec2(vn(vec2(a, fall)*90.), vn(vec2(a, fall)*90. + 9.)) - .5)*.016;
-            float east = uSunDir.x > 0. ? 1. : -1.;
-            // Large faces, the ribs that cut them, and broken ground on top of both.
-            vec2 aside = vec2(east, -.3);
-            float face = ridge(at, 9.) - ridge(at + aside*.010, 9.);
-            float rib = ridge(at + 1.7, 31.) - ridge(at + 1.7 + aside*.0034, 31.);
-            float crag = ridge(at + 5.1, 83.);
-            float light = clamp(.55 + face*1.5 + rib*2.3 + (crag - .45)*.35, 0., 1.);
-            float rock = smoothstep(.56, .78, vn(at*vec2(64., 40.))*.42 + crag*.45 + abs(rib)*1.3 - .02)*smoothstep(.0, .03, fall);
-            vec3 white = mix(vec3(.36,.46,.66), vec3(1.16,1.04,.92), light);
-            // First and last light reach the summits before anything below them.
-            float early = smoothstep(.20, -.06, uSunDir.y)*smoothstep(-.17, -.05, uSunDir.y);
-            vec3 m = mix(white, mix(vec3(.17,.19,.26), vec3(.44,.40,.38), light), rock*.8)*uLit;
-            m += early*vec3(1.05,.40,.14)*light*smoothstep(.17, .01, fall)*(1. - rock*.5);
-            float air = .20 + .62*smoothstep(.13, .02, d.y);
-            c = mix(c, mix(m, hazeColor(d), mix(air, 1., clamp(uMist*1.05 + uRain*.8, 0., 1.))), cover);
-          }
-        }
-        for (int i=0;i<3;i++) {
-          float fi = float(i);
-          // The southern hills are old and round.
-          float sharp = clamp(uAlps, 0., 1.);
-          float r = mix(vn(az*(3.1 + fi*1.7) + fi*9.)*.62 + vn(az*(9. + fi*3.) + fi*4.)*.2, ridge(az + fi*5.3, 5. + fi*2.2), sharp);
-          float top = (.055 + .165*r*(1.-.26*fi))*uRange - fi*.026 + (ridge(az + fi*2.1, 31.) - .45)*.016*mix(.12, 1., sharp);
-          float e = d.y;
-          float cover = smoothstep(top+.0012, top-.0012, e);
-          if (cover > 0.) {
-            // Moving out from the circle of directions is moving down the slope, so gullies run off every peak.
-            float fall = top - e;
-            vec2 side = vec2(-az.y, az.x)*sign(dot(vec2(-az.y, az.x), uSunDir.xz) + .001);
-            vec2 at = az*(1. + fall*1.1) + fi*5.3;
-            at += (vec2(vn(at*9.), vn(at*9. + 31.)) - .5)*.05;
-            float rel = ridge(at, 13. + fi*5.), lee = ridge(at + side*.010, 13. + fi*5.);
-            float crag = ridge(at + 2.7, 61.);
-            float light = clamp(.46 + (rel - lee)*3.4 + (crag - .45)*.55, 0., 1.);
-            // Snow keeps to the heights and the gentler ground; bare rock shows on ribs and steep faces.
-            float steep = abs(rel - lee)*2.6 + crag*.42;
-            float snow = uAlps*(1.-fi*.5)*smoothstep(.055, .125, e + (.5 - rel)*.05)*smoothstep(.72, .34, steep - smoothstep(.10, .24, e)*.28);
-            vec3 rock = mix(mix(vec3(.10,.17,.15), vec3(.13,.17,.25), min(1., uAlps*1.5)), mix(vec3(.26,.33,.24), vec3(.42,.40,.41), min(1., uAlps*1.5)), light);
-            vec3 white = mix(vec3(.40,.51,.70), vec3(1.12,1.0,.86), light);
-            vec3 m = mix(rock, white, clamp(snow, 0., 1.)) * uLit;
-            float air = mix(.52, .44, fi*.5) + .42*smoothstep(.12, .0, e);
-            c = mix(c, mix(m, hazeColor(d), mix(air, 1., clamp(uMist*1.15 + uRain*.7, 0., 1.))), cover);
-          }
+        if (uRise > .001 && d.y < .31) {
+          // Mountains surveyed from orbit, lit here so that they follow the sun.
+          vec2 q = vec2(atan(d.x, d.z)/6.2831853, (d.y + .05)/.35);
+          vec2 gx = dFdx(q), gy = dFdy(q);
+          // Where the picture meets its own far edge the slope would be infinite.
+          gx.x = fract(gx.x + .5) - .5; gy.x = fract(gy.x + .5) - .5;
+          vec4 hill = textureGrad(uHillC, q, gx, gy);
+          vec3 lie = textureGrad(uHillN, q, gx, gy).xyz;
+          float cover = smoothstep(.35, .65, hill.a)*smoothstep(0., .2, uRise)*step(q.y, .995);
+          vec3 n = vec3(lie.x*2. - 1., 0., lie.y*2. - 1.);
+          n.y = sqrt(max(.02, 1. - dot(n, n)));
+          float sun = max(dot(n, uSunDir), 0.)*smoothstep(-.03, .06, uSunDir.y);
+          vec3 lit = hill.rgb*(uLit*uSunTint*sun*3.1 + mix(uZenith, uHorizon, .30)*(.62 + .38*n.y)*.80);
+          // First and last light reach the great summits before anything below them.
+          float early = smoothstep(.20, -.06, uSunDir.y)*smoothstep(-.17, -.05, uSunDir.y);
+          lit += uMassif*early*vec3(1.05,.40,.14)*smoothstep(.25, .6, hill.g)*smoothstep(.05, .13, d.y)*(.35 + .65*max(dot(n, normalize(vec3(uSunDir.x, .25, uSunDir.z))), 0.));
+          float far = 5500.*exp(lie.z*2.2463);
+          // High snow stands clear of the haze that fills the valleys.
+          float air = 1. - exp(-pow(far*uHaze*uYonder*mix(1., .45, smoothstep(.03, .14, d.y)), .95));
+          // Never clearer than the last of the real land in front of it, or the distance would read back to front.
+          // Only Kangchenjunga stands up out of the haze.
+          float land = 1. - exp(-pow(5600.*uHaze*mix(1., .6, smoothstep(.03, .22, d.y)), 1.18));
+          air = max(air, land*(1. - uMassif*smoothstep(.025, .065, d.y)));
+          // On the border one region's mountains sink into the haze before the next one's rise out of it.
+          c = mix(c, through(lit, d, clamp(max(max(air, 1. - uRise), max(uMist*1.1, uRain*.85)), 0., 1.)), cover);
         }
         // Thick weather swallows the sky from the horizon up.
         c = mix(c, hazeColor(d), clamp(uMist*1.1, 0., 1.) * smoothstep(1., .12, d.y) * .9);
         gl_FragColor = vec4(c, 1.);
+        #ifdef TONE_MAPPING
+          gl_FragColor.rgb = darkened(gl_FragColor.rgb, uNight);
+        #endif
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,

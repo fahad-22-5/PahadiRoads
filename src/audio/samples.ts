@@ -94,6 +94,76 @@ const loop = (seconds: number, fade: number, fill: (d: Float32Array, ch: number)
 export const drawEngine = (voice: EngineVoice): Record<string, Sample> =>
   Object.fromEntries(REVS.map((rpm, i) => [`engine${i}`, strokes(voice, rpm)]))
 
+/** The noises of a gearbox and a starter. Small, metallic and close to the rider. */
+function workshop(): Record<string, Sample> {
+  /** A bit of steel being struck at `at` seconds: pitches that do not agree with one another. */
+  const ring = (d: Float32Array, at: number, level: number, modes: [hz: number, a: number, decay: number][]) => {
+    const o = Math.floor(at * RATE)
+    for (const [hz, a, decay] of modes) {
+      for (let i = 0; o + i < d.length; i++) {
+        const e = Math.exp((-i / RATE) * decay)
+        if (e < 0.001) break
+        d[o + i] += Math.sin((2 * Math.PI * hz * i) / RATE) * a * level * e
+      }
+    }
+  }
+  const STEEL: [number, number, number][] = [[870, 0.5, 90], [1530, 0.7, 110], [2710, 0.6, 140], [4180, 0.35, 190]]
+  // A gear going home: a heavy knock through the case, and the dogs clicking in just behind it.
+  const clunk = draw(0.22, (d) => {
+    ring(d, 0, 1, [[118, 1.3, 34], [236, 0.7, 48], [515, 0.4, 75]])
+    ring(d, 0.012, 0.35, STEEL)
+    ring(d, 0.03, 0.18, STEEL)
+    normalise(d, 0.85)
+  })
+  // Dogs skating over one another because neither side will give.
+  const crunch = draw(0.42, (d) => {
+    const r = rngFrom(313)
+    for (let t = 0; t < 0.33; t += 0.009 + r() * 0.007 + t * 0.012) ring(d, t, (0.45 + r() * 0.55) * (1 - t * 1.9), STEEL.map(([hz, a, k]) => [hz * (0.9 + r() * 0.2), a, k * 0.8]))
+    ring(d, 0.33, 0.9, [[140, 1.2, 40], [300, 0.5, 60]])
+    let low = 0
+    for (let i = 0; i < d.length; i++) {
+      const t = i / RATE
+      low += (r() * 2 - 1 - low) * 0.35
+      d[i] += low * 0.5 * Math.max(0, 1 - t / 0.34)
+    }
+    normalise(d, 0.85)
+  })
+  // The starter: a whining motor that labours each time the piston comes up.
+  const starter = draw(1, (d) => {
+    const r = rngFrom(317)
+    let ph = 0
+    for (let i = 0; i < d.length; i++) {
+      const t = i / RATE
+      const push = 0.5 + 0.5 * Math.cos(2 * Math.PI * 5.4 * t)
+      ph += (2 * Math.PI * (385 - 95 * push) * Math.min(1, 0.45 + t * 9)) / RATE
+      const whine = Math.sin(ph) * 0.5 + Math.sin(ph * 2.01) * 0.35 + Math.sin(ph * 5.02) * 0.2 + Math.sin(ph * 9.1) * 0.1
+      d[i] = whine * (0.6 + 0.4 * push) * Math.min(1, t * 60) + (r() * 2 - 1) * 0.08
+    }
+    for (let t = 0.02; t < 1; t += 1 / 5.4) ring(d, t, 0.6, [[92, 1, 26], [180, 0.5, 40]])
+    ring(d, 0, 0.8, STEEL)
+    normalise(d, 0.7)
+  })
+  // The last breath: one stroke that does not make it over the top, and the bike rocking back on it.
+  const stall = draw(0.7, (d) => {
+    ring(d, 0, 1, [[74, 1.4, 14], [148, 0.6, 22], [410, 0.3, 60]])
+    ring(d, 0.13, 0.55, [[62, 1.3, 16], [124, 0.5, 26]])
+    ring(d, 0.15, 0.14, STEEL)
+    const r = rngFrom(331)
+    let low = 0
+    for (let i = 0; i < d.length; i++) {
+      const t = i / RATE
+      low += (r() * 2 - 1 - low) * (0.02 + 0.1 * Math.exp(-t * 5))
+      d[i] += low * 1.4 * Math.min(1, t * 20) * Math.exp(-t * 7)
+    }
+    normalise(d, 0.85)
+  })
+  const tick = draw(0.03, (d) => {
+    ring(d, 0, 1, [[1900, 0.8, 260], [3300, 0.6, 340]])
+    normalise(d, 0.6)
+  })
+  return { clunk, crunch, starter, stall, tick }
+}
+
 /** Draws every sound in the game. Takes a few hundred milliseconds, so it runs in a worker. */
 export function drawSounds(voice: EngineVoice, sa: number): Record<string, Sample> {
   // Single drops on the helmet and tank.
@@ -164,7 +234,7 @@ export function drawSounds(voice: EngineVoice, sa: number): Record<string, Sampl
     normalise(d, 0.7)
   })
 
-  const out: Record<string, Sample> = { hiss: noise(), valley: valley(MIX_RATE), patter, river, crickets, bell, ...drums(sa), ...drawEngine(voice) }
+  const out: Record<string, Sample> = { hiss: noise(), valley: valley(MIX_RATE), patter, river, crickets, bell, ...drums(sa), ...workshop(), ...drawEngine(voice) }
   FRETS.forEach((note, i) => (out[`sitar${i}`] = pluck(sa * 2 ** (note / 12), 2.6, 1, 0.9)))
   DRONE.forEach((k, i) => (out[`drone${i}`] = pluck(sa * k, 5, 2.6, 1.5)))
   return out

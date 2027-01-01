@@ -3,7 +3,7 @@ import { Governor } from './governor.ts'
 import { perf } from './ride.ts'
 import { useUi, type Quality } from './store.ts'
 
-const DOWN: Record<Quality, Quality> = { high: 'medium', medium: 'low', low: 'low' }
+const DOWN: Record<Quality, Quality> = { ultra: 'high', high: 'medium', medium: 'low', low: 'low' }
 
 /** Watches the frame rate and softens the picture or drops a tier when it stays low. Runs on a timer, not per frame. */
 export function useAutoQuality() {

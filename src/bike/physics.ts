@@ -1,6 +1,8 @@
 import { clamp, damp, lerp, smoothstep, wrapAngle } from '../world/noise.ts'
 import { newRoadPoint, type World } from '../world/World.ts'
 import type { Controls } from '../core/input.ts'
+import { NO_AIDS, type Aids, type DriveSpec } from './drive.ts'
+import { Drivetrain } from './drivetrain.ts'
 import type { BikeSpec } from './spec.ts'
 
 const G = 9.81
@@ -8,6 +10,11 @@ export const LANE = 1.75
 /** The rider can use the whole road and the gravel lip, no further. */
 export const EDGE = 4.2
 const GRAVEL = 3.55
+
+/** Manual mode runs at this step whatever the screen does. */
+const TICK = 1 / 120
+/** What is drawn part-way between two of those steps. */
+const DRAWN = ['s', 'd', 'psi', 'lean', 'barAngle', 'pitch', 'heave', 'lift', 'slide', 'wheel', 'wheelR'] as const
 
 /** Rear brake alone: what it can do before the wheel locks, in m/s². */
 const REAR = 3.4
@@ -98,6 +105,26 @@ export class Bike {
   private hump = 0
   private tip = 0
   private back = 0
+  /** The engine, clutch and gearbox in Manual mode. Missing in the other modes, where the bike sees to them itself. */
+  box: Drivetrain | null = null
+  /** Help switched on for Manual. */
+  aids: Aids = NO_AIDS
+  /** Hill hold: the bike is being kept where it was stopped. */
+  held = false
+  /** How far the clutch is pulled, 0-1. */
+  clutch = 0
+  /** The brakes letting go and biting again to keep a wheel turning, 0-1. */
+  abs = 0
+  /** The back wheel skipping after a careless change down, 0-1. */
+  hop = 0
+  /** The rider's hand going to the clutch by itself, when traffic rather than the rider stops the bike. */
+  private cover = 0
+  /** Drive from the engine in the last step, m/s². */
+  private push = 0
+  private beat = 0
+  private owed = 0
+  private was = DRAWN.map(() => 0)
+  private short = DRAWN.map(() => 0)
   private peak: number
   private p = newRoadPoint()
   private q = newRoadPoint()
@@ -129,6 +156,10 @@ export class Bike {
     this.lean = Math.atan((v * v * this.k) / G)
     this.scrape = this.crashed = this.shift = 0
     this.gear = Math.min(this.gear, this.spec.gears.length - 1)
+    this.push = this.hop = this.abs = this.cover = this.owed = 0
+    this.held = false
+    this.short.fill(0)
+    this.box?.sync(v, this.gear + 1, this.spec.wheelRadius)
     this.pose(world)
   }
 
@@ -189,6 +220,20 @@ export class Bike {
     this.shift = this.spec.shift * (by > 0 ? 1 : 0.67)
   }
 
+  /** Gives the engine over to the rider's own clutch and gear lever, or with null takes it back. Smooth at any speed. */
+  handOver(to: DriveSpec | null) {
+    if ((this.box?.spec ?? null) === to) return
+    if (this.box) {
+      this.gear = clamp(this.box.gear - 1, 0, this.spec.gears.length - 1)
+      this.shift = this.clutch = this.abs = this.hop = this.push = this.cover = 0
+      this.short.fill(0)
+    }
+    this.box = to && new Drivetrain(to)
+    this.box?.sync(this.v, this.gear + 1, this.spec.wheelRadius)
+    this.held = false
+    this.cruise = this.wound = this.owed = 0
+  }
+
   /** Holds this speed, or lets go of it. */
   hold() {
     this.cruise = this.cruise ? 0 : Math.max(5, this.v)
@@ -203,10 +248,99 @@ export class Bike {
       this.pose(world)
       return
     }
+    if (this.box && !auto) {
+      // Take back what was held over for the picture. Anything that moved the bike in between still counts.
+      DRAWN.forEach((f, i) => (this[f] += this.short[i]))
+      this.owed += dt
+      while (this.owed >= TICK) {
+        this.owed -= TICK
+        DRAWN.forEach((f, i) => (this.was[i] = this[f]))
+        this.step(TICK, input, world, false, assist)
+      }
+      const late = 1 - this.owed / TICK
+      DRAWN.forEach((f, i) => {
+        const moved = this[f] - this.was[i]
+        // A wheel that has just come round again is left where it is.
+        this.short[i] = Math.abs(moved) > 3 ? 0 : moved * late
+        this[f] -= this.short[i]
+      })
+      this.pose(world)
+      return
+    }
     const n = Math.max(1, Math.ceil(dt * 120))
     const h = dt / n
     for (let i = 0; i < n; i++) this.step(h, input, world, auto, assist)
     this.pose(world)
+  }
+
+  /**
+   * Manual mode: the engine through the clutch, both brakes, and the slope as it really is.
+   * `mu` is the grip there is, `share` what the bend leaves of it, `hold` what the back tyre can push with, all m/s².
+   */
+  private byHand(h: number, box: Drivetrain, input: Controls, world: World, mu: number, share: number, loose: number, hold: number) {
+    const sp = this.spec
+    const { spec } = box
+    const v = this.v
+    this.beat = (this.beat + h) % 1
+
+    // ---- brakes: most of it from the front, and both let go for a moment rather than lock
+    const firm = 1 - 0.35 * loose
+    const wanted = [spec.front * this.braking, spec.rear * this.rear]
+    // Weight goes forward under the brakes, so the back has less to hold with.
+    const most = [mu * 0.7 * share * firm, Math.max(0.5, mu * 0.37 * share * firm - 0.1 * wanted[0])]
+    const pulse = 0.86 + 0.1 * Math.sin(this.beat * 2 * Math.PI * 13)
+    const moving = Math.abs(v) > 1.5
+    const over = moving && (wanted[0] > most[0] || wanted[1] > most[1])
+    const [front, rear] = wanted.map((x, i) => (moving && x > most[i] ? most[i] * pulse : x))
+    this.abs += ((over ? 1 : 0) - this.abs) * damp(over ? 30 : 10, h)
+    const brakes = front + rear
+
+    // ---- everything that pushes, and everything that only holds back
+    const road = this.p
+    const slope = -G * (road.grade / Math.hypot(1, road.grade)) * Math.cos(this.psi) - sp.drag * v * Math.abs(v) * (1 - 0.22 * this.tuck)
+    let grip = 0.14 + brakes + this.rattle * (0.6 + v * v * 0.011) + world.wading(this.s) * (0.4 + Math.abs(v) * 0.16) + Math.abs(this.k) * v * v * 0.055
+    // Hill hold takes over from the brake, and lets go as soon as the clutch can carry the bike.
+    if (Math.abs(v) < 0.04 && brakes > 0.4 && slope < -0.15) this.held = this.aids.hill
+    if (this.held && (this.push > -slope || Math.abs(v) > 0.3 || input.back)) this.held = false
+    if (this.held) grip += 4
+    // Rolling backwards, the rider's boots come down.
+    if (v < -1.2) grip += (-1.2 - v) * 1.6
+    const stop = Math.abs(v) > 0.01 ? -Math.sign(v) * grip : -clamp(v / h + slope, -grip, grip)
+
+    // ---- the engine
+    const minded = v > this.clear - 0.3 && this.clear < 4 && Math.abs(box.gearboxRpm) < spec.idle * 1.5
+    // It stays there until the rider moves off or takes the lever back.
+    if (minded) this.cover = Math.min(1, this.cover + h * 8)
+    else if ((input.clutch ?? 0) > 0.9) this.cover = 0
+    else if (this.throttle > 0.05 || Math.abs(v) > 1) this.cover = Math.max(0, this.cover - h / 1.6)
+    this.clutch = Math.max(input.clutch ?? 0, this.cover)
+    box.aids = this.aids
+    const drive = box.step(h, this.throttle, this.clutch, { v, other: slope + stop, push: Math.max(0.5, hold), hold: Math.max(0.4, mu * 0.41 * share * firm - 0.6 * rear) }, sp.wheelRadius)
+    this.push = drive
+    // The fingers go with it.
+    this.clutch = Math.max(this.clutch, box.saving)
+    this.rpm = box.rpm
+    this.gear = Math.max(0, box.gear - 1)
+    this.shift = box.shifting
+    this.lug = box.lug
+    this.spin += (Math.max(0, box.skid) - this.spin) * damp(box.skid > this.spin ? 12 : 7, h)
+    this.hop += (Math.max(0, -box.skid) - this.hop) * damp(-box.skid > this.hop ? 25 : 9, h)
+    this.lock = this.hop * 0.75
+    // The skipping wheel is felt through the seat.
+    this.heaveV += this.hop * Math.sin(this.beat * 2 * Math.PI * 8) * 55 * h
+    this.pitchV -= this.hop * Math.sin(this.beat * 2 * Math.PI * 8) * 45 * h
+
+    const free = v + (slope + drive) * h
+    let next = Math.abs(free) <= grip * h ? 0 : free - Math.sign(free) * grip * h
+    // Something is in the way: the rider's own good sense, in every mode.
+    if (v > this.clear) next = Math.min(next, Math.max(0, v - 9 * h, v + (this.clear - v) * 8 * h))
+    else if (next > this.clear) next = Math.max(0, v, this.clear)
+    // Walking it backwards, once it has stood still for a moment with nothing driving it.
+    this.back = input.back && box.free && v < 0.05 && v > -1 && this.throttle < 0.04 && brakes < 0.3 ? this.back + h : 0
+    if (this.back > 0.35) next = v - (v + 0.9) * damp(3, h)
+    this.accel += ((next - v) / h - this.accel) * damp(20, h)
+    this.v = next
+    return { drive, brakes }
   }
 
   private step(h: number, input: Controls, world: World, auto: boolean, assist: number) {
@@ -216,48 +350,56 @@ export class Bike {
     const road = this.p
 
     // ---- engine and gearbox
+    const box = auto ? null : this.box
     const rearInput = input.rear ?? 0
     if (auto || input.brake > 0.1 || rearInput > 0.1) this.cruise = 0
     let twist = this.cruise ? Math.max(input.throttle, clamp((this.cruise - v) * 0.5 + 0.2 + road.grade * 4, 0, 1)) : input.throttle
     if (this.starved) twist *= 0.55
     // Rolling on by hand sets a new speed to hold.
     if (this.cruise && input.throttle > 0.3) this.cruise = Math.max(this.cruise, v)
-    this.throttle += (twist - this.throttle) * damp(twist > this.throttle ? 7 : 11, h)
-    this.braking += (input.brake - this.braking) * damp(9, h)
-    this.rear += (rearInput - this.rear) * damp(16, h)
-    const cornered = Math.min(1, (Math.abs(this.k) * v * v) / sp.grip)
-    const wheelRpm = ((Math.abs(v) * (1 + 0.5 * this.spin)) / (2 * Math.PI * sp.wheelRadius)) * 60
-    const rpmIn = (g: number) => wheelRpm * sp.gears[g]
-    if (this.shift > 0) this.shift = Math.max(0, this.shift - h)
-    else if (!this.manual || auto) {
-      // A good rider does not change up in the middle of a bend.
-      const up = lerp(0.52, 0.86, Math.max(this.throttle, cornered > 0.45 && this.throttle > 0.3 ? 0.9 : 0)) * sp.redline
-      // Going down through the box for a bend keeps the engine helping the brakes.
-      const down = lerp(0.27, 0.48, Math.max(this.throttle, this.braking * 0.9)) * sp.redline
-      if (this.gear < sp.gears.length - 1 && rpmIn(this.gear) > up) {
-        this.gear++
-        this.shift = sp.shift
-      } else if (this.gear > 0 && rpmIn(this.gear) < down && rpmIn(this.gear - 1) < up * 0.94) {
-        this.gear--
-        this.shift = sp.shift * 0.67
+    // By hand the controls are already a hand's movement, so they reach the engine at once.
+    this.throttle += (twist - this.throttle) * damp(box ? 28 : twist > this.throttle ? 7 : 11, h)
+    this.braking += (input.brake - this.braking) * damp(box ? 30 : 9, h)
+    this.rear += (rearInput - this.rear) * damp(box ? 30 : 16, h)
+    let drive = box ? this.push : 0
+    let clutch = 1
+    let revs = 0
+    let held = false
+    if (!box) {
+      const cornered = Math.min(1, (Math.abs(this.k) * v * v) / sp.grip)
+      const wheelRpm = ((Math.abs(v) * (1 + 0.5 * this.spin)) / (2 * Math.PI * sp.wheelRadius)) * 60
+      const rpmIn = (g: number) => wheelRpm * sp.gears[g]
+      if (this.shift > 0) this.shift = Math.max(0, this.shift - h)
+      else if (!this.manual || auto) {
+        // A good rider does not change up in the middle of a bend.
+        const up = lerp(0.52, 0.86, Math.max(this.throttle, cornered > 0.45 && this.throttle > 0.3 ? 0.9 : 0)) * sp.redline
+        // Going down through the box for a bend keeps the engine helping the brakes.
+        const down = lerp(0.27, 0.48, Math.max(this.throttle, this.braking * 0.9)) * sp.redline
+        if (this.gear < sp.gears.length - 1 && rpmIn(this.gear) > up) {
+          this.gear++
+          this.shift = sp.shift
+        } else if (this.gear > 0 && rpmIn(this.gear) < down && rpmIn(this.gear - 1) < up * 0.94) {
+          this.gear--
+          this.shift = sp.shift * 0.67
+        }
       }
+      // Below walking pace in the low gears the clutch slips, and the revs answer the hand instead of the road.
+      held = !auto && Math.abs(v) < 0.5 && this.throttle > 0.3 && Math.max(this.braking, this.rear) > 0.4
+      this.wound = held ? Math.min(1, this.wound + h * 1.8) : Math.max(0, this.wound - h * 1.5)
+      const bite = (this.gear < 2 ? 1 - this.gear * 0.45 : 0) * lerp(sp.idle, (0.46 + 0.2 * this.wound) * sp.redline, this.throttle)
+      const rpmGoal = Math.max(sp.idle, rpmIn(this.gear), bite)
+      this.rpm += (rpmGoal - this.rpm) * damp(this.shift > 0 ? 10 : 7 + 15 * sp.flywheel, h)
+      clutch = this.shift > 0 ? 0.08 : 1
+      revs = this.rpm / sp.redline
+      // Too high a gear and it shudders and barely pulls; too low a one and it runs into the limiter.
+      const lugged = this.gear > 0 && !auto ? (1 - smoothstep(sp.idle * 1.05, sp.idle * 1.75, rpmIn(this.gear))) * this.throttle : 0
+      this.lug += (lugged - this.lug) * damp(8, h)
+      const limiter = this.manual ? smoothstep(1.05, 0.99, revs) : 1
+      const newton = this.peak * this.torque(revs) * (sp.gears[this.gear] / (sp.wheelRadius * sp.mass)) * 1.06
+      drive = this.throttle * clutch * limiter * (1 - 0.6 * lugged) * Math.min(sp.maxAccel, newton)
+      if (held) drive = 0
+      else drive *= 1 + 0.5 * this.wound
     }
-    // Below walking pace in the low gears the clutch slips, and the revs answer the hand instead of the road.
-    const held = !auto && Math.abs(v) < 0.5 && this.throttle > 0.3 && Math.max(this.braking, this.rear) > 0.4
-    this.wound = held ? Math.min(1, this.wound + h * 1.8) : Math.max(0, this.wound - h * 1.5)
-    const bite = (this.gear < 2 ? 1 - this.gear * 0.45 : 0) * lerp(sp.idle, (0.46 + 0.2 * this.wound) * sp.redline, this.throttle)
-    const rpmGoal = Math.max(sp.idle, rpmIn(this.gear), bite)
-    this.rpm += (rpmGoal - this.rpm) * damp(this.shift > 0 ? 10 : 7 + 15 * sp.flywheel, h)
-    const clutch = this.shift > 0 ? 0.08 : 1
-    const revs = this.rpm / sp.redline
-    // Too high a gear and it shudders and barely pulls; too low a one and it runs into the limiter.
-    const lugged = this.gear > 0 && !auto ? (1 - smoothstep(sp.idle * 1.05, sp.idle * 1.75, rpmIn(this.gear))) * this.throttle : 0
-    this.lug += (lugged - this.lug) * damp(8, h)
-    const limiter = this.manual ? smoothstep(1.05, 0.99, revs) : 1
-    const newton = this.peak * this.torque(revs) * (sp.gears[this.gear] / (sp.wheelRadius * sp.mass)) * 1.06
-    let drive = this.throttle * clutch * limiter * (1 - 0.6 * lugged) * Math.min(sp.maxAccel, newton)
-    if (held) drive = 0
-    else drive *= 1 + 0.5 * this.wound
 
     // ---- what each tyre can hold
     world.at(this.s + 4, this.q)
@@ -272,40 +414,49 @@ export class Bike {
     const share = Math.sqrt(1 - 0.62 * cornering * cornering)
     // Power moves the weight back onto the driven wheel, but a loose road gives it little to push on.
     const hold = mu * (1 - 0.5 * loose) * (0.62 + (0.4 * drive) / G) * Math.sqrt(1 - 0.45 * cornering * cornering)
-    const spun = clamp((drive - hold) / 1.6, 0, 1) * smoothstep(0.02, 0.2, loose)
-    this.spin += (spun - this.spin) * damp(spun > this.spin ? 9 : 6, h)
-    if (loose > 0.02) drive = Math.min(drive, hold)
-    // Tyres hold only so much: what a bend is using, the brakes cannot have.
-    const brakes = Math.min(sp.brake, mu * 0.95) * share * this.braking
-    // The back brake alone is weaker, and locks the wheel.
-    const locked = smoothstep(0.45, 0.85, this.rear) * smoothstep(1, 2.5, v)
-    this.lock += (locked - this.lock) * damp(locked > this.lock ? 14 : 9, h)
-    const drag = REAR * Math.min(1, surface) * this.rear * (1 - 0.8 * Math.min(1, brakes / 7))
-    let a = drive
-    a -= sp.drag * v * v * (1 - 0.22 * this.tuck)
-    a -= G * road.grade * 0.55
-    if (v > 0.05) {
-      // Shut the throttle and the engine holds the bike back, most in a low gear.
-      a -= 0.14 + (1 - this.throttle) * clutch * (0.12 + 0.26 * this.peak * revs * revs * (sp.gears[this.gear] / (sp.wheelRadius * sp.mass)) + 0.008 * v)
-      a -= brakes + drag
-      a -= this.rattle * (1.5 + v * v * 0.011)
-      // A stream over the road drags at the wheels.
-      a -= world.wading(this.s) * (0.4 + v * 0.16)
-      // Tyres scrub speed when leaned hard.
-      a -= Math.abs(this.k) * v * v * 0.055
+    if (!box) {
+      const spun = clamp((drive - hold) / 1.6, 0, 1) * smoothstep(0.02, 0.2, loose)
+      this.spin += (spun - this.spin) * damp(spun > this.spin ? 9 : 6, h)
+      if (loose > 0.02) drive = Math.min(drive, hold)
     }
-    // Something is in the way: the rider's own good sense, in every mode.
-    if (v > this.clear) a = Math.min(a, Math.max(-9, (this.clear - v) * 8))
-    let v1 = Math.max(0, v + a * h)
-    // A foot on the brake: a parked bike does not wander off down the hill.
-    if (v < 0.25 && (this.throttle < 0.04 || held)) v1 = 0
-    // Walking it backwards, once it has stood still for a moment.
-    this.back = input.back && !auto && v < 0.05 && this.throttle < 0.04 ? this.back + h : 0
-    if (this.back > 0.35) v1 = v - (v + 0.9) * damp(3, h)
-    else if (v < 0) v1 = v > -0.03 ? 0 : v - v * damp(8, h)
-    const felt = (v1 - v) / h
-    this.accel += (felt - this.accel) * damp(14, h)
-    this.v = v1
+    let brakes: number
+    if (box) {
+      const done = this.byHand(h, box, input, world, mu, share, loose, hold)
+      drive = done.drive
+      brakes = done.brakes
+    } else {
+      // Tyres hold only so much: what a bend is using, the brakes cannot have.
+      brakes = Math.min(sp.brake, mu * 0.95) * share * this.braking
+      // The back brake alone is weaker, and locks the wheel.
+      const locked = smoothstep(0.45, 0.85, this.rear) * smoothstep(1, 2.5, v)
+      this.lock += (locked - this.lock) * damp(locked > this.lock ? 14 : 9, h)
+      const drag = REAR * Math.min(1, surface) * this.rear * (1 - 0.8 * Math.min(1, brakes / 7))
+      let a = drive
+      a -= sp.drag * v * v * (1 - 0.22 * this.tuck)
+      a -= G * road.grade * 0.55
+      if (v > 0.05) {
+        // Shut the throttle and the engine holds the bike back, most in a low gear.
+        a -= 0.14 + (1 - this.throttle) * clutch * (0.12 + 0.26 * this.peak * revs * revs * (sp.gears[this.gear] / (sp.wheelRadius * sp.mass)) + 0.008 * v)
+        a -= brakes + drag
+        a -= this.rattle * (1.5 + v * v * 0.011)
+        // A stream over the road drags at the wheels.
+        a -= world.wading(this.s) * (0.4 + v * 0.16)
+        // Tyres scrub speed when leaned hard.
+        a -= Math.abs(this.k) * v * v * 0.055
+      }
+      // Something is in the way: the rider's own good sense, in every mode.
+      if (v > this.clear) a = Math.min(a, Math.max(-9, (this.clear - v) * 8))
+      let v1 = Math.max(0, v + a * h)
+      // A foot on the brake: a parked bike does not wander off down the hill.
+      if (v < 0.25 && (this.throttle < 0.04 || held)) v1 = 0
+      // Walking it backwards, once it has stood still for a moment.
+      this.back = input.back && !auto && v < 0.05 && this.throttle < 0.04 ? this.back + h : 0
+      if (this.back > 0.35) v1 = v - (v + 0.9) * damp(3, h)
+      else if (v < 0) v1 = v > -0.03 ? 0 : v - v * damp(8, h)
+      const felt = (v1 - v) / h
+      this.accel += (felt - this.accel) * damp(14, h)
+      this.v = v1
+    }
 
     // ---- steering
     const ahead = 0.16 * v
@@ -336,7 +487,8 @@ export class Bike {
       const press = Math.sign(s) * Math.abs(s) ** 1.15
       const hands = 1 - Math.min(1, Math.abs(s) * 1.4)
       // Hands off, the bike stands up and lines itself with the road.
-      const upright = Math.min(0.26, (1.05 + 1.3 * help) / Math.max(4, v)) * guided
+      // Rolling backwards the bars work the other way about.
+      const upright = Math.min(0.26, (1.05 + 1.3 * help) / Math.max(4, v)) * guided * (box && v < 0 ? -1 : 1)
       // Steering softens as the bike starts to cross the road quickly. In a bend the
       // heading stays near the road's, so full lean is always there when needed.
       const across = v * Math.sin(this.psi) * Math.sign(s)
@@ -430,10 +582,10 @@ export class Bike {
     this.barAngle += (clamp(geometric + counter + teeter, -0.6, 0.6) - this.barAngle) * damp(16, h)
 
     // Hard on the power from a standing start the front goes light; hard on the brakes the back does.
-    const rise = drive - 6.1 + 0.8 * this.wound
+    const rise = box ? drive - box.spec.light : drive - 6.1 + 0.8 * this.wound
     const dip = brakes - 7.3 * (1 - 0.3 * smoothstep(18, 8, this.v))
     const upright2 = 1 - Math.min(1, Math.abs(this.lean) * 2.5)
-    const lifted = (rise > 0 && this.wound > 0.02 ? Math.min(0.2, rise * 0.06) : dip > 0 && this.v > 2 ? -Math.min(0.085, dip * 0.05) : 0) * upright2
+    const lifted = (rise > 0 && (box || this.wound > 0.02) ? Math.min(box ? 0.15 : 0.2, rise * 0.06) : dip > 0 && this.v > 2 ? -Math.min(0.085, dip * 0.05) : 0) * upright2
     this.liftV += (60 * (lifted - this.lift) - 13 * this.liftV) * h
     this.lift += this.liftV * h
 

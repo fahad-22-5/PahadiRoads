@@ -11,3 +11,7 @@ blender/previews
 backups
 .env*
 .vercel
+
+# Photographed originals the asset scripts read; tools/fetch-scans.mjs gets them again
+assets_source/scans
+assets_source/baked

@@ -6,7 +6,7 @@ import type { TileManager } from './TileManager.ts'
 import { VERGE_CHUNK, VERGE_STRIDE } from './vergeBuilder.ts'
 import { newRoadPoint, type World } from './World.ts'
 
-const CAP = 20000
+const CAP = 30000
 
 /** Every blade, fern and flower beside the road, in one draw. Planted by the worker, gathered here as the rider moves. */
 export class Verge {
@@ -83,7 +83,7 @@ export class Verge {
         const dz = z - cz
         const r2 = dx * dx + dz * dz
         // The second sheet of pictures may still be on its way.
-        if (d[i + 5] > 15 && !surf.uLeaf2.value) continue
+        if (d[i + 5] > 15 && !surf.uVerge2.value) continue
         const own = most * (1 - d[i + 7] * 0.6)
         if (r2 > own * own || (r2 > 200 && dx * fx + dz * fz < 0.3 * Math.sqrt(r2))) continue
         const e = o++ * 4

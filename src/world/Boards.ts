@@ -24,11 +24,42 @@ const PART: Record<Face['words'][0], [number, number]> = { sign: [1, 0.99], hair
 const HEAD = "'Yatra One', serif"
 const BODY = "600 PX Mukta, system-ui, sans-serif"
 
+/** Runs from the top, grime along the foot, and flakes gone to bare metal. */
+function grime(seed: number, W: number, H: number) {
+  const cv = document.createElement('canvas')
+  cv.width = W
+  cv.height = H
+  const c = cv.getContext('2d', { willReadFrequently: true })!
+  let a = (seed * 7919 + 17) >>> 0
+  const rnd = () => ((a = (Math.imul(a, 1664525) + 1013904223) >>> 0) / 4294967296)
+  for (let i = 0; i < 46; i++) {
+    c.fillStyle = `rgba(${rnd() < 0.5 ? '60,48,36' : '214,204,184'},${0.03 + 0.07 * rnd()})`
+    c.fillRect(rnd() * W, 0, 1 + rnd() * 5, H * (0.2 + 0.8 * rnd()))
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * W, y = rnd() * H, r = 20 + 70 * rnd()
+    const g = c.createRadialGradient(x, y, 0, x, y, r)
+    const ink = rnd() < 0.6 ? '92,74,54' : '224,216,200'
+    g.addColorStop(0, `rgba(${ink},${0.05 + 0.12 * rnd()})`)
+    g.addColorStop(1, `rgba(${ink},0)`)
+    c.fillStyle = g
+    c.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  for (let i = 0; i < 60; i++) {
+    c.fillStyle = `rgba(${rnd() < 0.7 ? '104,84,64' : '170,164,150'},${0.25 + 0.5 * rnd()})`
+    c.beginPath()
+    c.ellipse(rnd() * W, rnd() * H, 0.8 + 4 * rnd() * rnd(), 0.6 + 2 * rnd() * rnd(), rnd() * 3, 0, 6.3)
+    c.fill()
+  }
+  return cv
+}
+
 /** Every painted board in sight, in one draw. Each is lettered on a canvas the first time it comes near. */
 export class Boards {
   readonly mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.Material>
   private tex: THREE.DataArrayTexture
   private pen: CanvasRenderingContext2D
+  private grime: HTMLCanvasElement[]
   /** Which words are on which layer, and when they were last wanted. */
   private on = new Map<string, { layer: number; at: number }>()
   private clock = 0
@@ -54,6 +85,7 @@ export class Boards {
     cv.width = this.W
     cv.height = this.H
     this.pen = cv.getContext('2d', { willReadFrequently: true })!
+    this.grime = [grime(1, this.W, this.H), grime(2, this.W, this.H), grime(3, this.W, this.H)]
     const g = new THREE.PlaneGeometry(1, 1)
     this.rect = new THREE.InstancedBufferAttribute(new Float32Array(ROOM * 3), 3)
     this.rect.setUsage(THREE.DynamicDrawUsage)
@@ -166,12 +198,12 @@ export class Boards {
     } else {
       const [, name, food] = w
       const h = 256 * PART.shop[1]
-      c.fillStyle = food ? '#a92018' : '#14595c'
+      c.fillStyle = food ? '#86291f' : '#28585a'
       c.fillRect(0, 0, 512, h)
-      c.strokeStyle = '#f0b52e'
+      c.strokeStyle = '#d3a242'
       c.lineWidth = 5
       c.strokeRect(5, 5, 502, h - 10)
-      c.fillStyle = '#f0b52e'
+      c.fillStyle = '#d3a242'
       for (const x of [30, 482]) {
         // Painted marigolds at either end.
         for (let i = 0; i < 8; i++) {
@@ -180,10 +212,11 @@ export class Boards {
           c.fill()
         }
       }
-      c.fillStyle = '#fbf0d2'
+      c.fillStyle = '#ece0c2'
       this.write(name, 256, food ? h * 0.4 : h * 0.42, 46, 410, HEAD)
       this.write(food ? 'PURE VEG · PARKING · CLEAN TOILET' : 'CHAI · MAGGI · BUN OMELETTE · BISCUIT', 256, h * 0.79, 19, 400, BODY)
     }
+    this.weather(layer)
     const px = c.getImageData(0, 0, W, H).data
     const out = tex.image.data as Uint8Array
     const at = layer * W * H * 4
@@ -191,6 +224,15 @@ export class Boards {
     for (let y = 0; y < H; y++) out.set(px.subarray(y * W * 4, (y + 1) * W * 4), at + (H - 1 - y) * W * 4)
     tex.addLayerUpdate(layer)
     tex.needsUpdate = true
+  }
+
+  /** Sun, rain and road dust get at every board. Two sheets of grime painted once are enough: nobody sees them side by side. */
+  private weather(layer: number) {
+    const { pen: c, W, H } = this
+    c.save()
+    c.globalCompositeOperation = 'source-atop'
+    c.drawImage(this.grime[layer % this.grime.length], 0, 0, W, H)
+    c.restore()
   }
 
   /** `faces` stand along the road; the names over shops are looked up here. */

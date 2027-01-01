@@ -1,10 +1,14 @@
+import { cardName, firstTier } from './graphics.ts'
 import { create } from 'zustand'
 import type { RegionId } from '../world/regions.ts'
 import type { WeatherChoice } from './climate.ts'
+import { KEYS_START, PAD_START, restore, TRIM, validButton, validKey, validTrim, type KeyMap, type PadMap, type Trim } from './binds.ts'
+import type { Card } from './lesson.ts'
+import type { Riding } from './modes.ts'
 import type { PadMake } from './pad.ts'
 import type { Mark } from './passport.ts'
 
-export type Quality = 'low' | 'medium' | 'high'
+export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export type Device = 'keys' | 'pad' | 'touch'
 export type CameraMode = 'chase' | 'handlebar' | 'cinematic'
 
@@ -18,7 +22,23 @@ interface Settings {
   weather: WeatherChoice
   /** Does time pass on its own? */
   flow: boolean
-  gearbox: 'auto' | 'manual'
+  /** How much of the riding the bike does by itself. */
+  riding: Riding
+  /** The rev counter and bars of Manual mode. */
+  dash: boolean
+  /** Help in Manual, each on its own switch. */
+  antiStall: boolean
+  autoBlip: boolean
+  hillHold: boolean
+  shiftLight: boolean
+  /** What the buttons and keys do in Manual, which stick steers, and what the triggers report. */
+  pads: PadMap
+  keys: KeyMap
+  swapped: boolean
+  trims: [left: Trim, right: Trim]
+  /** What a camera adds and eyes do not: smearing at speed, and softness away from the bike. */
+  blur: boolean
+  focus: boolean
   /** Shaking the controller or the phone. */
   vibrate: boolean
   /** On a touch screen: a thumb on the glass, or tilting the phone. */
@@ -36,6 +56,10 @@ interface UiState extends Settings {
   failed: boolean
   title: boolean
   menu: boolean
+  /** The page of the settings where buttons and keys are changed. */
+  controls: boolean
+  /** How far the riding lesson has come, when there is one. */
+  lesson: Card | null
   garage: boolean
   /** The rack of travel posters, for choosing where to ride. */
   places: boolean
@@ -57,13 +81,15 @@ interface UiState extends Settings {
   /** 'auto' comes on at dusk and in bad weather. */
   headlight: 'auto' | 'on' | 'off'
   camera: CameraMode
+  /** The F3 overlay. */
+  debug: boolean
   set: (p: Partial<UiState>) => void
 }
 
 const KEY = 'pahadi-roads/settings'
 export const mobile = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
-const startQuality: Quality = mobile ? 'low' : 'high'
-const defaults: Settings = { qualityChoice: 'auto', quality: startQuality, volume: 0.7, music: 0.6, muted: false, assist: 0.5, weather: 'auto', flow: true, gearbox: 'auto', vibrate: true, steering: 'thumb' }
+const startQuality: Quality = firstTier(cardName(), mobile)
+const defaults: Settings = { qualityChoice: 'auto', quality: startQuality, volume: 0.7, music: 0.6, muted: false, assist: 0.5, weather: 'auto', flow: true, riding: 'easy', dash: true, antiStall: false, autoBlip: false, hillHold: false, shiftLight: true, pads: PAD_START, keys: KEYS_START, swapped: false, trims: [TRIM, TRIM], blur: false, focus: false, vibrate: true, steering: 'thumb' }
 
 export function readJson<T>(key: string): Partial<T> {
   try {
@@ -80,7 +106,13 @@ export function writeJson(key: string, value: unknown) {
   }
 }
 
-const saved = readJson<Settings>(KEY)
+const saved = readJson<Settings & { gearbox: string }>(KEY)
+// Changing gear by hand used to be a setting of its own.
+if (saved.gearbox === 'manual') saved.riding ??= 'semi'
+delete saved.gearbox
+saved.pads = restore(PAD_START as PadMap, saved.pads, validButton)
+saved.keys = restore(KEYS_START as KeyMap, saved.keys, validKey)
+if (!Array.isArray(saved.trims) || saved.trims.length !== 2 || !saved.trims.every(validTrim)) delete saved.trims
 // Automatic mode measures afresh each visit instead of remembering one bad day.
 if ((saved.qualityChoice ?? 'auto') === 'auto') saved.quality = startQuality
 
@@ -91,6 +123,8 @@ export const useUi = create<UiState>((set) => ({
   failed: false,
   title: true,
   menu: false,
+  controls: false,
+  lesson: null,
   garage: false,
   places: false,
   photo: false,
@@ -105,10 +139,11 @@ export const useUi = create<UiState>((set) => ({
   auto: true,
   headlight: 'auto',
   camera: 'chase',
+  debug: false,
   set: (p) => set(p),
 }))
 
 useUi.subscribe((s) => {
-  const { qualityChoice, quality, volume, music, muted, assist, weather, flow, gearbox, vibrate, steering } = s
-  writeJson(KEY, { qualityChoice, quality, volume, music, muted, assist, weather, flow, gearbox, vibrate, steering })
+  const { qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, vibrate, steering } = s
+  writeJson(KEY, { qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, vibrate, steering })
 })

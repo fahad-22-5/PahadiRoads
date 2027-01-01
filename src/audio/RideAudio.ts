@@ -62,6 +62,10 @@ export class Soundscape {
     this.engine = new EngineSound(this.ctx, this.road, { ...this.sounds, ...engine })
   }
 
+  tick(now: number, high: boolean) {
+    this.engine.tick(now, high)
+  }
+
   update(dt: number, now: number, b: Running, horn: boolean, place: Place, mix: Mix) {
     this.level += (mix.volume - this.level) * damp(6, dt)
     this.master.gain.setTargetAtTime(this.level, now, 0.04)
@@ -128,6 +132,11 @@ export class RideAudio {
   start() {
     if (!this.ctx) this.ctx = new AudioContext({ sampleRate: MIX_RATE })
     else if (this.ctx.state === 'suspended') void this.ctx.resume()
+  }
+
+  /** The relay clicking as the indicators flash. */
+  tick(high: boolean) {
+    if (this.ctx?.state === 'running') this.scape?.tick(this.ctx.currentTime, high)
   }
 
   update(dt: number, engine: Running, horn: boolean, place: Place, mix: Mix) {

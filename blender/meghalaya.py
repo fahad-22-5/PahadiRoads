@@ -5,10 +5,10 @@ from house_tools import *
 
 reset()
 Kit.skinned = True
-PINK, MINT, WHITE, BLUE = 0xd9a08c, 0x9cc2ab, 0xeae4d4, 0x4d7ea0
-RUST, RUST2 = 0x8a5140, 0x79463a
+PINK, MINT, WHITE, BLUE = 0xbf9484, 0x94ab9c, 0xd2ccbb, 0x5f7f92
+RUST, RUST2 = 0x8a5c4c, 0x94796a
 MAT = 0xb39b66
-tin = dict(rough=0.6)
+tinny = dict(rough=0.6, skin='tin')
 
 
 def home_khasi(lod):
@@ -16,12 +16,12 @@ def home_khasi(lod):
     k = Kit(f'home_khasi_LOD{lod}')
     w, d = 7.0, 5.4
     plinth(k, w + 1.0, d + 1.6, courses=lod == 0)
-    k.box((w + 0.8, 0.42, d + 1.4), (0, 0.1, 0.1), STONE2, **stone)
-    k.box((w, 0.9, d), (0, 0.75, 0), STONE, **stone)
+    k.box((w + 0.8, 0.42, d + 1.4), (0, 0.1, 0.1), STONE2, **masonry)
+    k.box((w, 0.9, d), (0, 0.75, 0), STONE, **masonry)
     k.box((w - 0.08, 1.75, d - 0.08), (0, 2.05, 0), PINK, rough=0.9)
     # The roof: ridge along x, its ends rounded down like a hull.
     W, D, y0, H = w / 2 + 0.75, d / 2 + 0.85, 2.72, 2.15
-    nu, nv = (14, 6) if lod == 0 else (6, 2)
+    nu, nv = (40, 9) if lod == 0 else (6, 2)
 
     def hull(u, v, s):
         t = (u - 0.5) * 2
@@ -40,8 +40,9 @@ def home_khasi(lod):
                 a = j * (nu + 1) + i
                 q = [a, a + nu + 1, a + nu + 2, a + 1]
                 faces.append(q if s > 0 else q[::-1])
-        cols = [hexlin(RUST if i % 2 else RUST2) for j in range(nv + 1) for i in range(nu + 1)]
-        k.add(verts, faces, RUST, cols=cols, **tin)
+        old = [k.rnd.random() for _ in range(nu + 2)]
+        cols = [tuple(c * (0.8 + 0.35 * old[i // 2]) for c in mixc(hexlin(RUST), hexlin(0x8c8e8c), 0.35 * (old[(i // 2) * 7 % len(old)] > 0.72))) for j in range(nv + 1) for i in range(nu + 1)]
+        k.add(verts, faces, RUST, cols=cols, **tinny)
         k.add([(p[0] * 0.99, p[1] - 0.09, p[2] * 0.99) for p in verts], [q[::-1] for q in faces], WOOD2, **wood)
     f = d / 2
     if lod == 0:
@@ -50,25 +51,34 @@ def home_khasi(lod):
         k.box((w, 0.12, 0.06), (0, 1.24, f), WHITE, rough=0.8)
         # Split-bamboo matting between the posts.
         for x in (-2.3, 2.3):
-            k.box((2.1, 0.6, 0.05), (x, 1.55, f), MAT, rough=0.9, skin='wood')
+            k.box((2.1, 0.6, 0.02), (x, 1.55, f - 0.01), 0x6a5838, **wood)
+            for a in range(12):
+                for b in range(4):
+                    g = k.rnd.uniform(0.75, 1.15)
+                    k.box((0.16, 0.13, 0.012), (x - 0.96 + a * 0.175, 1.33 + b * 0.147, f + 0.012), tuple(v * g for v in hexlin(0xa8935f)), z=90 * ((a + b) % 2), **wood)
             window(k, (x, 2.2, f + 0.03), 1.15, 0.95, BLUE)
         door(k, (0, 0.32, f + 0.03), 1.05, 1.95, BLUE)
         for i in range(3):
             k.box((1.8 - i * 0.05, 0.16, 0.36), (0, 0.24 - i * 0.18, f + 0.95 + i * 0.32), STONE, **stone)
         for e in (1, -1):
-            window(k, (e * w / 2, 2.05, 0), 1.15, 1.0, BLUE, y=90 * e, panes=False)
+            window(k, (e * (w / 2 - 0.04), 2.05, 0), 1.15, 1.0, BLUE, y=90 * e)
         for x in (-2.7, -1.3, 1.3, 2.7):
             k.box((0.13, 2.3, 0.13), (x, 1.4, f + 0.62), WOOD, **wood)
         railing(k, (-2.7, 0, f + 0.62), (-1.3, 0, f + 0.62), 0.32, WHITE, 8, h=0.75)
         railing(k, (1.3, 0, f + 0.62), (2.7, 0, f + 0.62), 0.32, WHITE, 8, h=0.75)
         # Cane baskets carried by a strap across the forehead, stacked by the step.
         for x, y in ((-2.9, 0.6), (-2.4, 0.6), (-2.65, 1.02)):
-            k.lathe([(0.10, -0.25), (0.24, 0.22), (0.22, 0.2), (0, -0.2)], (x, y, f + 0.3), (0, 1, 0), MAT, 9, rough=0.9)
-        for i in range(6):
-            x = 1.7 + i * 0.36
-            k.ball((x, 0.68, f + 0.35), (0.18, 0.2, 0.17), [0x4f7a33, 0x5f8a3b][i % 2], 6, 4, rough=0.95)
-            k.ball((x, 0.86, f + 0.38), (0.10, 0.08, 0.10), [0xe9e2d2, 0xc77fb0, 0xe89a1c][i % 3], 5, 4, rough=0.9)
-        k.cyl((3.3, 1.0, f + 1.1), (0, 1, 0), 0.32, 1.0, 0x2f6f9c, 10, rough=0.5)
+            k.lathe([(0.10, -0.25), (0.24, 0.22), (0.22, 0.2), (0, -0.2)], (x, y, f + 0.3), (0, 1, 0), MAT, 16, rough=0.9, skin='wood')
+        for i in range(5):
+            plant(k, (1.5 + i * 0.36, 0.31, f + 0.36), 0.42, seed=80 + i, bloom=[0xd8d0c0, 0xa86a98, 0xc07a30][i % 3])
+        ware(k, 'barrel', (3.3, 0.31, f + 0.9), 20)
+        signboard(k, 'khasi', (0, 2.36, f + 0.72), 1.9, 0.475)
+        ware(k, 'stool', (-1.0, 0.31, f + 0.4), 30, 1.5)
+        ware(k, 'bucket', (-3.3, 0.31, f + 0.55), 0, 0.8)
+        ware(k, 'can', (1.0, 0.31, f + 0.35), -20)
+        firewood(k, (w / 2 + 0.25, 0.3, -0.9), 2.4, 1.0, y=90, seed=33, deep=0.4)
+        beam(k, (6.0, 0.10, 0.10), (0, 2.58, f + 0.62), WOOD2)
+        washing(k, (-3.4, 2.5, f + 0.75), (-1.2, 2.5, f + 0.75), 0.05, 12)
     else:
         for x in (-2.3, 2.3):
             window(k, (x, 2.2, f + 0.03), 1.15, 0.95, BLUE, panes=False)
@@ -84,13 +94,27 @@ def root_bridge(lod):
     BARK, BARK2 = 0x6d5a48, 0x7d6a54
     bark = dict(rough=0.95, skin='bark')
     deck = lambda x: 1.5 * (1 - (x / half) ** 2)
-    n = 17 if lod == 0 else 5
+    n = 44 if lod == 0 else 5
     xs = [-half - 1 + (2 * half + 2) * i / n for i in range(n + 1)]
     strands = [(z, 0.0, 0.17) for z in (-0.62, -0.22, 0.2, 0.6)] + [(z, h, 0.11) for z in (-1.0, 1.0) for h in (1.0, 0.5)] if lod == 0 else [(-0.5, 0, 0.3), (0.5, 0, 0.3), (-1.0, 0.95, 0.14), (1.0, 0.95, 0.14)]
     for j, (z, h, r) in enumerate(strands):
-        pts = [(x, deck(x) + h * (1 + 0.9 * (abs(x) / half) ** 6) + 0.10 * math.sin(i * 1.9 + j * 2), z + 0.13 * math.sin(i * 2.3 + j)) for i, x in enumerate(xs)]
+        w = lambda x, a, b: math.sin(x * a + j * b) + 0.5 * math.sin(x * a * 2.3 + j * b * 1.7)
+        pts = [(x, deck(x) + h * (1 + 0.9 * (abs(x) / half) ** 6) + 0.11 * w(x, 0.7, 2.0), z + 0.12 * w(x, 0.9, 1.0)) for x in xs]
         k.tube(pts, [r * (1 + 0.7 * (abs(x) / half) ** 3) * rnd.uniform(0.85, 1.15) for x in xs], [BARK, BARK2][j % 2], 4 if lod == 0 and j < 4 else 3, caps=False, **bark)
     if lod == 0:
+        # Younger roots wound round the old ones, splitting and joining as they go.
+        for j in range(16):
+            z, h, r = strands[j % len(strands)]
+            a, b = sorted((rnd.uniform(-half, half), rnd.uniform(-half, half)))
+            b = max(b, a + 12)
+            m = int((b - a) / 0.9)
+            tw, ph = rnd.uniform(0.7, 1.5) * rnd.choice((-1, 1)), rnd.random() * 6
+            pts = []
+            for i in range(m + 1):
+                x = min(half + 1, a + (b - a) * i / m)
+                q = x * tw + ph
+                pts.append((x, deck(x) + h * (1 + 0.9 * (abs(x) / half) ** 6) + 0.11 * math.sin(x * 0.7 + (j % len(strands)) * 2) + (r + 0.05) * math.sin(q), z + 0.12 * math.sin(x * 0.9 + j % len(strands)) + (r + 0.05) * math.cos(q)))
+            k.tube(pts, [rnd.uniform(0.03, 0.06) for _ in pts], BARK2 if j % 2 else 0x5f4e3e, 3, caps=False, **bark)
         # Flat stones trodden into the roots.
         for i in range(30):
             x = -half + 2 * half * (i + 0.5) / 30

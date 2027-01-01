@@ -49,22 +49,22 @@ const fallMaterial = () => {
           vec2 at = vHazeP.xy*.35 + vHazeP.z*.21;
           float puff = tn(at + vec2(0., -uTime*.35))*.6 + tn(at*2.3 + vec2(uTime*.2, -uTime*.8))*.4;
           float r = dot(vFlow.xy, vFlow.xy);
-          diffuseColor = vec4(vec3(.80,.84,.86), smoothstep(1., .0, r)*(.12 + .55*puff)*.55);
+          diffuseColor = vec4(vec3(.80,.84,.86), smoothstep(1., .0, r)*(.05 + .6*puff*puff)*.42);
         } else {
           float u = vFlow.x*4.6, v = vFlow.y, steep = vFlow.z;
           float fast = mix(1.6, 6.5, steep);
           // Long threads, then finer ones that move a touch faster.
           float bend = (tn(vec2(v*.125, 3.)) - .5)*1.6;
-          float a = tn(vec2(u*2. + bend, v*mix(.75, .19, steep) - uTime*fast*mix(.75, .19, steep)));
-          float b = tn(vec2(u*5. + bend*2. + 9., v*mix(1.6, .42, steep) - uTime*fast*mix(1.6, .42, steep)*1.12));
-          float c = tn(vec2(u*11. + 4., v*mix(3., .9, steep) - uTime*fast*mix(3., .9, steep)*1.2));
+          float a = tn(vec2(u*2. + bend, v*mix(.75, .30, steep) - uTime*fast*mix(.75, .30, steep)));
+          float b = tn(vec2(u*5. + bend*2. + 9., v*mix(1.6, .72, steep) - uTime*fast*mix(1.6, .72, steep)*1.12));
+          float c = tn(vec2(u*11. + 4., v*mix(3., 1.5, steep) - uTime*fast*mix(3., 1.5, steep)*1.2));
           float white = a*.45 + b*.33 + c*.22;
           // The stream keeps to the middle of its bed, wandering, and frays into separate strands where it drops.
-          float core = abs(vFlow.x + (tn(vec2(v*.31, 7.)) - .5)*.55*steep)/.60;
+          float core = abs(vFlow.x + (tn(vec2(v*.31, 7.)) - .5)*.40*steep)/.52;
           float torn = tn(vec2(u*2.6 + bend + 21., v*.23 - uTime*fast*.11));
           float edge = 1. - smoothstep(.30, 1., core + (white - .5)*1.15 + steep*(torn - .42)*1.3);
           // Rock on either side stays wet.
-          float wet = (1. - smoothstep(.45, 1., abs(vFlow.x) + (tn(vec2(u*1.7, v*.6)) - .5)*.7))*.55;
+          float wet = (1. - smoothstep(.50, 1., abs(vFlow.x) + (tn(vec2(u*1.7, v*.6)) - .5)*.6))*.62;
           float foam = smoothstep(mix(.52, .22, steep), mix(.74, .62, steep), white);
           diffuseColor.rgb = mix(vec3(.13,.17,.165), vec3(.86,.89,.90)*(.68 + .5*white), foam);
           float water = edge*mix(.60, .94, max(foam, steep*.35));
@@ -173,7 +173,9 @@ export class Falls {
     const c = s.course!
     const pts: { x: number; z: number; y: number; wide: number }[] = []
     const total = c.length / 2 - 1
-    const wide = ford ? 2.4 : 3.1 + 1.1 * noise2(s.i, 2.5, w.seed + 101)
+    // Where the plateaus shed great falls, what comes down beside the road is a proper torrent as well.
+    const full = w.journey.mix(s.z, (r) => r.plumes)
+    const wide = ford ? 2.4 : (4.7 + 1.5 * noise2(s.i, 2.5, w.seed + 101)) * (1 + 0.75 * full)
     for (let k = 0; k < total; k++) {
       const steps = Math.max(1, Math.round(Math.hypot(c[k * 2 + 2] - c[k * 2], c[k * 2 + 3] - c[k * 2 + 1]) / 1.05))
       for (let n = 0; n < steps; n++) {

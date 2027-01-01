@@ -36,7 +36,7 @@ const trackMaterial = () =>
         vec2 q = vLay.xy, gx = dFdx(q), gy = dFdy(q);
         if (vLay.z > .5) {
           // Polished where the wheels run, rust below.
-          diffuseColor.rgb = mix(vec3(.10,.055,.035), vec3(.40,.41,.43), smoothstep(.2, .8, vUpN));
+          diffuseColor.rgb = mix(vec3(.105,.062,.042)*(.75 + .5*tn(q*vec2(9., 2.3))), vec3(.27,.27,.275), smoothstep(.90, .985, vUpN));
         } else {
           vec3 stone = surfC(q*.45, ${layer('cobble')}, gx*.45, gy*.45)*vec3(.62,.60,.58);
           float along = fract(q.y/.64), sharp = 1. - smoothstep(.2, .7, fwidth(q.y/.64));

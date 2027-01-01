@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { REST } from '../src/bike/bikeModel.ts'
 import { CameraRig } from '../src/bike/CameraRig.ts'
 import { Bike } from '../src/bike/physics.ts'
 import { BIKES } from '../src/bike/spec.ts'
 import { Ahead, wayLeft } from '../src/core/ahead.ts'
+import { firstTier } from '../src/core/graphics.ts'
 import { Governor } from '../src/core/governor.ts'
 import { makeOf, padName, stick, steerOf } from '../src/core/pad.ts'
 import { nearest, type Box } from '../src/core/panels.ts'
@@ -146,6 +149,28 @@ describe('looking around', () => {
   })
 })
 
+describe('standing on one boot', () => {
+  it('keeps the handlebars in the middle of the first-person view on every bike', () => {
+    const world = new World(3)
+    world.ensure(2000, 0)
+    for (const spec of Object.values(BIKES)) {
+      const b = new Bike(spec)
+      b.place(world, 400, 0)
+      const rig = new CameraRig()
+      const view = new PerspectiveCamera(60, 1.6)
+      for (const tipped of [0, REST]) {
+        rig.tipped = tipped
+        for (let i = 0; i < 90; i++) rig.update(1 / 60, view, b, world, 'handlebar', b.x, b.z, i / 60)
+        // Where the middle of the bars is once the bike has gone over that far to the left.
+        const over = Math.sin(tipped) * 1.05
+        const bars = new Vector3(Math.cos(b.yaw) * over + Math.sin(b.yaw) * 0.45, b.y + 1.05, -Math.sin(b.yaw) * over + Math.cos(b.yaw) * 0.45)
+        view.updateMatrixWorld()
+        expect(Math.abs(bars.project(view).x), `${spec.name} tipped ${tipped}`).toBeLessThan(0.012)
+      }
+    }
+  })
+})
+
 describe('keeping it smooth', () => {
   it('softens first, then drops a tier, and sharpens again when there is time', () => {
     const g = new Governor()
@@ -164,6 +189,13 @@ describe('keeping it smooth', () => {
     expect(h.scale).toBeGreaterThanOrEqual(soft)
     // Full sharpness is what went wrong, so it is not tried again.
     expect(h.scale).toBeLessThan(1)
+  })
+  it('starts each machine where it belongs', () => {
+    const at = (card: string) => firstTier(card, false)
+    for (const card of ['ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 6GB Laptop GPU (0x000025EC) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'AMD Radeon RX 7800 XT', 'Radeon RX Vega 56', 'Intel(R) Arc(TM) B580 Graphics', 'Apple M3 Max', 'Apple M1 Pro', 'Apple GPU', '']) expect(at(card), card).toBe('high')
+    for (const card of ['ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'Intel(R) UHD Graphics 620', 'AMD Radeon(TM) Graphics', 'AMD Radeon 780M', 'AMD Radeon(TM) Vega 8 Graphics', 'Intel(R) Arc(TM) Graphics', 'Apple M1', 'Apple M2']) expect(at(card), card).toBe('medium')
+    expect(at('Google SwiftShader')).toBe('low')
+    expect(firstTier('Adreno (TM) 740', true)).toBe('low')
   })
   it('gives the pixels back when they were never the trouble', () => {
     const g = new Governor()

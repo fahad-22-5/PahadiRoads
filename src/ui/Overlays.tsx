@@ -1,12 +1,14 @@
 import { Fragment, useEffect, useState } from 'react'
+import { Controls } from './Controls.tsx'
+import { endLesson, ride, school, startLesson } from '../core/ride.ts'
 import { controlsList, pressFor, useDevice, settle } from './keys.ts'
 import { clockText, WEATHER_NAMES, type WeatherChoice } from '../core/climate.ts'
-import { ride } from '../core/ride.ts'
 import { padName } from '../core/pad.ts'
+import { handsOn, RIDING, type Riding } from '../core/modes.ts'
 import { useUi, type Quality } from '../core/store.ts'
 
 export function Title() {
-  const title = useUi((s) => s.title && !s.menu && !s.garage && !s.places && !s.photo && !s.passport)
+  const title = useUi((s) => (s.title || (!!school && s.loading)) && !s.menu && !s.garage && !s.places && !s.photo && !s.passport)
   const loading = useUi((s) => s.loading)
   const failed = useUi((s) => s.failed)
   const { device, make } = useDevice()
@@ -39,6 +41,28 @@ export function Loading() {
   return <div className="loading" data-show={loading} />
 }
 
+/** In the lesson there is nowhere to go but on, or home. */
+function LessonMenu() {
+  const s = useUi()
+  return (
+    <div className="menu-wrap">
+      <section className="menu" role="dialog" aria-label="Riding lesson">
+        <h2>Riding lesson</h2>
+        <label>Sound
+          <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => s.set({ volume: +e.target.value, muted: false })} />
+        </label>
+        <label>Music
+          <input type="range" min={0} max={1} step={0.05} value={s.music} onChange={(e) => s.set({ music: +e.target.value, muted: false })} />
+        </label>
+        <ManualSettings />
+        <button className="quiet" onClick={() => { s.set({ menu: false }); school!.restart() }}>Start the lesson again</button>
+        <button className="quiet" onClick={endLesson}>Leave the lesson</button>
+        <button onClick={() => s.set({ menu: false })} data-first ref={settle}>Back to the lesson</button>
+      </section>
+    </div>
+  )
+}
+
 /** Time stands still while the settings are open, so the slider can own the clock. */
 function TimeOfDay() {
   const [hour, setHour] = useState(ride.climate.hour)
@@ -56,9 +80,48 @@ function TimeOfDay() {
   )
 }
 
+/** Easy, Semi or Manual, one press away. */
+function Modes() {
+  const riding = useUi((s) => s.riding)
+  const device = useUi((s) => s.device)
+  const manual = riding === 'manual' && device !== 'touch'
+  return (
+    <div className="modes" role="group" aria-label="Riding mode">
+      {(Object.keys(RIDING) as Riding[]).map((m) => <button key={m} aria-pressed={riding === m} onClick={() => useUi.getState().set({ riding: m })}>{RIDING[m][0]}</button>)}
+      <p>{riding === 'manual' && !manual ? 'Manual needs a controller or a keyboard. On this screen it rides like Semi.' : RIDING[riding][1]}</p>
+      {manual && <button className="learn" onClick={startLesson}>Take the 2-minute riding lesson</button>}
+    </div>
+  )
+}
+
+/** The switches that only matter with a clutch in the hand. */
+const AIDS = [
+  ['antiStall', 'Anti-stall', 'Slips the clutch before the engine can die.'],
+  ['autoBlip', 'Auto-blip', 'Blips the throttle when you change down.'],
+  ['hillHold', 'Hill hold', 'Brake to a stop on a hill and it stays until the clutch takes over.'],
+  ['shiftLight', 'Shift light', 'An arrow beside the gear says when to change.'],
+  ['dash', 'Rev counter and bars', ''],
+] as const
+function ManualSettings() {
+  const s = useUi()
+  return (
+    <fieldset className="aids">
+      <legend>Manual</legend>
+      {AIDS.map(([k, name, what]) => (
+        <label key={k}><span>{name}{what && <small>{what}</small>}</span>
+          <input type="checkbox" checked={s[k]} onChange={(e) => s.set({ [k]: e.target.checked })} />
+        </label>
+      ))}
+      <button className="quiet" onClick={() => s.set({ controls: true })}>Change buttons and keys</button>
+    </fieldset>
+  )
+}
+
 export function Menu() {
   const s = useUi()
   if (!s.menu) return null
+  if (s.controls) return <Controls />
+  if (school) return <LessonMenu />
   const { device } = s
   const act = (detail: string) => dispatchEvent(new CustomEvent('ride-action', { detail }))
   const pick = (v: string) =>
@@ -67,6 +130,8 @@ export function Menu() {
     <div className="menu-wrap">
       <section className="menu" role="dialog" aria-label="Settings">
         <h2>Rest stop</h2>
+        <Modes />
+        {s.riding === 'manual' && device !== 'touch' && <ManualSettings />}
         <TimeOfDay />
         <label>Let time pass
           <input type="checkbox" checked={s.flow} onChange={(e) => s.set({ flow: e.target.checked })} />
@@ -84,8 +149,17 @@ export function Menu() {
             <option value="low">Low</option>
             <option value="medium">Medium</option>
             <option value="high">High</option>
+            <option value="ultra">Ultra, for strong graphics cards</option>
           </select>
         </label>
+        {s.quality !== 'low' && <>
+          <label>Motion blur
+            <input type="checkbox" checked={s.blur} onChange={(e) => s.set({ blur: e.target.checked })} />
+          </label>
+          <label>Depth of field
+            <input type="checkbox" checked={s.focus} onChange={(e) => s.set({ focus: e.target.checked })} />
+          </label>
+        </>}
         <label>Sound
           <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => s.set({ volume: +e.target.value, muted: false })} />
         </label>
@@ -94,12 +168,6 @@ export function Menu() {
         </label>
         <label>Cornering help
           <input type="range" min={0} max={0.9} step={0.05} value={s.assist} onChange={(e) => s.set({ assist: +e.target.value })} />
-        </label>
-        <label>Gearbox
-          <select value={s.gearbox} onChange={(e) => s.set({ gearbox: e.target.value as 'auto' | 'manual' })}>
-            <option value="auto">Automatic</option>
-            <option value="manual">Manual</option>
-          </select>
         </label>
         {device === 'touch' && (
           <label>Steering
@@ -115,7 +183,7 @@ export function Menu() {
           </label>
         )}
         <dl>
-          {controlsList(device, s.padMake).map(([key, what]) => <Fragment key={key}><dt>{key}</dt><dd>{what}</dd></Fragment>)}
+          {controlsList(device, s.padMake, handsOn(s.riding, ride.bike.spec, device) && s).map(([key, what]) => <Fragment key={key}><dt>{key}</dt><dd>{what}</dd></Fragment>)}
         </dl>
         {device === 'touch' && document.fullscreenEnabled && (
           <button className="quiet" onClick={() => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {})}>Full screen on or off</button>

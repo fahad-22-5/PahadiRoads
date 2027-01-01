@@ -19,27 +19,30 @@ const snowMaterial = () =>
       .replace('#include <common>', '#include <common>\nvarying vec2 vCut;')
       .replace('#include <color_fragment>', `
         vec2 at = vHazeP.xz + uOrigin;
-        float face = 1. - smoothstep(.35, .75, vUpN);
-        float along = at.x + at.y;
-        // Layers sag and pinch out along the wall.
-        float lie = vCut.x*3.1 + (tn(vec2(along*.0625, 3.)) - .5)*1.6;
-        float seam = tn(vec2(along*.125, lie*2.))*.55 + tn(vec2(along*.5, lie*6.))*.45;
-        float grit = tn(vec2(along*2., vCut.x*7.))*.5 + tn(at*8. + vCut.x*13.)*.5;
-        vec3 clean = vec3(.53,.57,.63), old = vec3(.27,.29,.325), dirt = vec3(.185,.16,.135);
-        vec3 c = mix(clean, old, face*smoothstep(.44, .60, seam)*.85);
-        // Slush and grit thrown up by passing trucks.
-        c = mix(c, dirt, face*smoothstep(1.1, -.1, vCut.x + (grit - .5)*1.3)*.72);
-        c *= .90 + .18*grit;
-        c = mix(c, clean*(.93 + .1*tn(at*.5)), 1. - face);
-        diffuseColor.rgb = c;`)
+        float face = 1. - smoothstep(.30, .62, vUpN);
+        float along = (at.x + at.y)*.75, up = vCut.x;
+        float close = 1. - smoothstep(25., 90., distance(cameraPosition, vHazeP));
+        // Each fall of the winter is a faint seam that sags and pinches out along the wall.
+        float lie = up*1.7 + (tn(vec2(along*.0625, 3.)) - .5)*1.2 + (tn(vec2(along*.5, up*.5)) - .5)*.35;
+        float seam = smoothstep(.36, .50, abs(fract(lie) - .5))*smoothstep(.25, .6, tn(vec2(along*.25, floor(lie)*3.7)));
+        // Bitten by the blade, then thawed and frozen again: hollows and lumps of every size.
+        float lumps = tn(vec2(along*1.1, up*1.3))*.5 + tn(vec2(along*3.1, up*3.4) + 5.)*.3 + tn(vec2(along*8.3, up*8.9) + 9.)*.2;
+        float grain = mix(.5, tn(vec2(along*31., up*33. + at.x*17.)), close);
+        vec3 clean = vec3(.61,.655,.72), old = vec3(.40,.435,.49), dirt = vec3(.200,.172,.138);
+        vec3 c = mix(old, clean, smoothstep(.30, .62, lumps));
+        c = mix(c, old*.86, seam*.5);
+        c = mix(clean, c, face);
+        // Slush and grit thrown up by passing trucks, thickest at the foot and gone by a man's height.
+        float spat = smoothstep(1.25, -.15, up + (lumps - .5)*1.5 + (grain - .5)*.5);
+        c = mix(c, dirt*(.7 + .6*grain), face*spat*.66);
+        c = mix(c, dirt*1.25, face*close*smoothstep(.80, .92, tn(vec2(along*13., up*14.)))*smoothstep(2.6, .4, up)*.6);
+        diffuseColor.rgb = c*(.94 + .12*grain);`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         {
-          // The blade leaves grooves, and bits fall out.
-          vec2 q = vec2(vHazeP.x + uOrigin.x + vHazeP.z + uOrigin.y, vCut.x);
-          float a = tn(q*vec2(1., 5.)) + .5*tn(q*vec2(4., 11.));
-          float b = tn(q*vec2(1., 5.) + vec2(0., .4)) + .5*tn(q*vec2(4., 11.) + vec2(0., .8));
-          float e = tn(q*vec2(1., 5.) + vec2(.4, 0.)) + .5*tn(q*vec2(4., 11.) + vec2(.8, 0.));
-          normal = normalize(normal + mat3(viewMatrix)*vec3((a - e)*.35, (a - b)*.55, (a - e)*.35)*face);
+          vec2 q = vec2((vHazeP.x + uOrigin.x + vHazeP.z + uOrigin.y)*.75, vCut.x);
+          #define BITE(o) (tn((q + o)*vec2(1.1, 1.3))*.62 + tn((q + o)*vec2(3.1, 3.4) + 5.)*.26 + tn((q + o)*vec2(8.3, 8.9) + 9.)*.10)
+          float a = BITE(vec2(0.)), b = BITE(vec2(0., .09)), e = BITE(vec2(.09, 0.));
+          normal = normalize(normal + mat3(viewMatrix)*vec3((a - e)*2.2, (a - b)*2.6, (a - e)*2.2)*face);
         }`)
   })
 

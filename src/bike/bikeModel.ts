@@ -21,7 +21,7 @@ export interface BikeModel {
   headlight: THREE.SpotLight
   eye: THREE.Object3D
   /** `lamp` is headlight brightness 0-1; `night` how dark it is; `air` how much is in the air to light up. */
-  apply: (b: Bike, t: number, lamp: number, night: number, air: number) => void
+  apply: (b: Bike, t: number, lamp: number, night: number, air: number, flash?: number) => void
   dispose: () => void
 }
 
@@ -29,6 +29,8 @@ export interface BikeModel {
 function bikeFinishes() {
   const paint = bikeMaterial()
   const lamp = hazy(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffe2a8, roughness: 0.12 }), 'std')
+  // Clear glass over the reflector: what shows is mostly what it reflects.
+  const glass = hazy(new THREE.MeshStandardMaterial({ color: 0xdfe6e8, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, envMapIntensity: 4 }), 'std')
   // The beam itself, seen when mist, rain or snow hangs in it.
   const shaft = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
@@ -41,12 +43,14 @@ function bikeFinishes() {
         gl_FragColor = vec4(vec3(1.,.88,.66)*a, 1.);
       }`,
   })
-  return { paint, lamp, shaft }
+  return { paint, lamp, glass, shaft }
 }
 type Finishes = ReturnType<typeof bikeFinishes>
 
-/** Levers and needle are small and always move, so they share one mesh with a bone each. */
-const MOVING = ['lever_left', 'lever_right', 'needle'] as const
+/** Levers, pedals and needle are small and always move, so they share one mesh with a bone each. */
+const MOVING = ['lever_left', 'lever_right', 'needle', 'gear_lever', 'brake_pedal'] as const
+/** Those the boots work. They stay with the frame instead of turning with the bars. */
+const UNDERFOOT = new Set<string>(['gear_lever', 'brake_pedal'])
 const controls = new WeakMap<Kit, THREE.BufferGeometry>()
 function controlsOf(kit: Kit, name: string) {
   let g = controls.get(kit)
@@ -66,8 +70,8 @@ function controlsOf(kit: Kit, name: string) {
 
 /**
  * Rigs any bike exported by blender/*.py. Every bike has the same nodes: body,
- * front_wheel, rear_wheel, handlebar_fork, headlight, taillight, two levers and
- * a needle, each with its origin at the point it moves about, and a rider node
+ * front_wheel, rear_wheel, handlebar_fork, headlight, taillight, two levers,
+ * a needle and two foot pedals, each with its origin at the point it moves about, and a rider node
  * that marks where the rider sits, holds on and rests a foot.
  */
 function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[], finish: Finishes): BikeModel {
@@ -128,6 +132,7 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
   turn.add(upright)
   part('handlebar_fork', upright, head)
   part('headlight', upright, head, lampMat)
+  if (kit.geo.glass) part('glass', upright, head, finish.glass)
   const front = part('front_wheel', upright, head)
   const restY = front.position.y
   const rear = part('rear_wheel', leaner)
@@ -135,8 +140,12 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
   // Fingers pull the levers, and the needle goes round.
   const moving = MOVING.map((n) => {
     const o = new THREE.Bone()
-    o.position.copy(kit.origin[n]).sub(head)
-    upright.add(o)
+    o.position.copy(kit.origin[n])
+    if (UNDERFOOT.has(n)) chassis.add(o)
+    else {
+      o.position.sub(head)
+      upright.add(o)
+    }
     return o
   })
   const hands = new THREE.SkinnedMesh(controlsOf(kit, spec.name), finish.paint.skin)
@@ -155,7 +164,7 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
   const bars = new THREE.Matrix4()
 
   const lampAt = kit.origin.headlight
-  const beam = new THREE.SpotLight(0xffe3b4, 0, 150, 0.7, 1, 0.9)
+  const beam = new THREE.SpotLight(0xffe6c2, 0, 150, 0.7, 1, 0.5)
   // A little higher than the real lamp, so the light carries along the road instead of skimming it.
   beam.position.set(0, lampAt.y + 0.55, lampAt.z + 0.12)
   beam.target.position.set(0, 0.1, 21)
@@ -176,11 +185,11 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
     rider,
     headlight: beam,
     eye,
-    apply(b, t, lamp, night, air) {
+    apply(b, t, lamp, night, air, flash = 0) {
       root.rotation.set(-b.roadPitch, b.yaw + b.slide, 0, 'YXZ')
       // Positive lean is left, which is a negative roll about +z.
       // Standing still it rests a little onto the left boot.
-      leaner.rotation.z = -b.lean - rider.down * 0.03
+      leaner.rotation.z = -b.lean - rider.down * REST
       // Back wheel in the air under hard braking: the whole bike tips about the front tyre.
       const tip = Math.max(0, -b.lift)
       leaner.rotation.x = tip
@@ -202,9 +211,13 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
       rider.pose(b, t, bars)
       moving[0].rotation.y = rider.clutch * 0.13
       moving[1].rotation.y = -rider.brake * 0.13
+      moving[3].rotation.x = -rider.lever * 0.2
+      moving[4].rotation.x = rider.press
+      finish.paint.signal.set(flash < 0 ? 2.6 : 0, flash > 0 ? 2.6 : 0)
       behind.uHead.value.set(Math.sin(b.yaw), Math.cos(b.yaw), b.lean, shiver * 0.004 + b.heave * 0.12)
       upright.updateWorldMatrix(true, false)
       glowAt.copy(clockAt).applyMatrix4(upright.matrixWorld)
+      behind.uFoot.value = root.matrixWorld.elements[13]
       behind.uClock.value.set(glowAt.x, glowAt.y + 0.06, glowAt.z, lamp * night * 1.5)
       const { of, top } = spec.clock
       const shown = clamp((of === 'speed' ? b.v * 3.6 : b.rpm > 5e4 ? 0 : b.rpm / 1000) / top, 0, 1.02)
@@ -212,8 +225,8 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
       moving[2].quaternion.setFromAxisAngle(spindle, -dial * THREE.MathUtils.degToRad(250) + shiver * 0.006)
       finish.paint.dial.set(lamp * (0.25 + night * 0.5), clamp(b.v / 5, 0, 1))
       lampMat.emissiveIntensity = 0.12 + lamp * 5
-      beam.intensity = lamp * (30 + night * 230)
-      finish.shaft.uniforms.uAir.value = lamp * night * (0.035 + air * 0.3)
+      beam.intensity = lamp * (10 + night * 56)
+      finish.shaft.uniforms.uAir.value = lamp * night * (0.008 + air * 0.3)
       shaft.visible = finish.shaft.uniforms.uAir.value > 0.004
       // Deep red glass, brighter under braking.
       finish.paint.lamp.set(2.7, 2.3, 0.8).multiplyScalar(b.braking > 0.08 ? 4.5 : 0.25 + lamp * 1.5)
@@ -225,6 +238,9 @@ function createBikeModel(kit: Kit, person: Kit, spec: BikeSpec, addons: AddonId[
     },
   }
 }
+
+/** How far a standing bike rests onto the left boot, in radians. */
+export const REST = 0.03
 
 /** Holds the one bike on show. Changing to another keeps the old one until the new one has arrived. */
 export class BikeStand {
@@ -256,6 +272,8 @@ export class BikeStand {
       if (this.want !== look) return
       const old = this.model
       this.model = this.build(kit, look)
+      // Whoever stood with a foot down still does, or the new bike would tip over onto it before the rider's eyes.
+      this.model.rider.down = old.rider.down
       this.root.remove(old.root)
       old.dispose()
       this.onArrive(id, true)
@@ -267,7 +285,7 @@ export class BikeStand {
 
   dispose() {
     this.model.dispose()
-    const { paint, lamp, shaft } = this.finish
-    for (const m of [paint.material, paint.skin, lamp, shaft]) m.dispose()
+    const { paint, lamp, glass, shaft } = this.finish
+    for (const m of [paint.material, paint.skin, lamp, glass, shaft]) m.dispose()
   }
 }

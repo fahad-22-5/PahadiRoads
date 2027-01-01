@@ -5,38 +5,14 @@ from house_tools import *
 
 reset()
 Kit.skinned = True
-CREAM, GREEN, GREEN2, WHITE = 0xe8dcc0, 0x3f6f55, 0x35604a, 0xefeadd
-TIN, TIN2, RED, RED2 = 0x5f7d72, 0x54706a, 0x9a3d33, 0x86342c
-tin = dict(rough=0.55)
+CREAM, GREEN, GREEN2, WHITE = 0xd3c5a4, 0x4d6e5a, 0x44624f, 0xd8d2c2
+TIN, TIN2, RED, RED2 = 0x667d72, 0x5c7268, 0x86463a, 0x7a4036
+tinny = dict(rough=0.55, skin='none')
 
 
 def sheets(k, w, d, y, rise, over, cols, lod, end, ridge_z=False, lace=None):
     """Tin roof with a gable at each end and fretwork under the eaves."""
-    m = k.m
-    if ridge_z:
-        k.m = m @ rot(y=90)
-        w, d = d, w
-    half, L, s = d / 2 + over, w + over * 1.6, rise / (d / 2)
-    top, low = y + rise + 0.06, y + rise + 0.06 - s * half
-    ang = math.degrees(math.atan(s))
-    for side in (1, -1):
-        n = 8 if lod == 0 else 1
-        for i in range(n):
-            x0, x1 = -L / 2 + L * i / n, -L / 2 + L * (i + 1) / n
-            k.add([(x0, low, half * side), (x1, low, half * side), (x1, top, 0), (x0, top, 0)], [[0, 1, 2, 3] if side > 0 else [0, 3, 2, 1]], cols[i % 2], **tin)
-            if lod == 0:
-                k.box((0.06, 0.05, math.hypot(half, s * half)), (x0 + 0.02, (top + low) / 2 + 0.03, half / 2 * side), cols[1], x=side * ang, **tin)
-    k.box((L, 0.09, 0.28), (0, top + 0.02, 0), cols[1], **tin)
-    for e in (1, -1):
-        x = e * w / 2
-        k.add([(x, y, d / 2), (x, y + rise, 0), (x, y, -d / 2)], [[0, 2, 1] if e > 0 else [0, 1, 2]], end, rough=0.88)
-        if lod == 0 and lace:
-            for t in (1, -1):
-                k.box((0.05, 0.24, math.hypot(half, s * half)), (e * L / 2, y + rise - s * half / 2 - 0.02, t * half / 2), lace, x=t * ang, rough=0.8)
-                for i in range(4):
-                    f = (i + 0.5) / 4
-                    k.ball((e * L / 2, y + rise - s * half * f - 0.2, t * half * f), (0.03, 0.1, 0.16), lace, 5, 4, rough=0.8)
-    k.m = m
+    gable(k, w, d, y, rise, over, cols[0], cols[1], lod=lod, skin='tin', end=end, ridge_z=ridge_z, lace=lace, trim=WOOD2)
 
 
 def cottage(lod):
@@ -44,7 +20,7 @@ def cottage(lod):
     k = Kit(f'cottage_LOD{lod}')
     w, d = 8.6, 5.8
     plinth(k, w + 0.6, d + 1.2, courses=lod == 0)
-    k.box((w, 0.7, d), (0, 0.35, 0), STONE, **stone)
+    k.box((w, 0.7, d), (0, 0.35, 0), STONE, **masonry)
     k.box((w - 0.06, 2.2, d - 0.06), (0, 1.75, 0), CREAM, rough=0.9)
     sheets(k, w, d + 0.5, 2.85, 2.1, 0.55, (RED, RED2), lod, CREAM, lace=WHITE)
     f = d / 2
@@ -54,7 +30,7 @@ def cottage(lod):
     sheets(k, 3.2, 3.4, 2.85, 1.6, 0.4, (RED, RED2), lod, WHITE, ridge_z=True, lace=GREEN)
     k.m = Matrix.Identity(4)
     if lod == 0:
-        k.box((3.3, 0.7, 0.06), (-2.2, 0.35, f + 0.72), STONE, **stone)
+        k.box((3.3, 0.7, 0.06), (-2.2, 0.35, f + 0.72), STONE, **masonry)
         for i in (-1, 0, 1):
             window(k, (-2.2 + i * 0.98, 1.75, f + 0.73), 0.86, 1.35, GREEN)
         # Half-timbering, painted green.
@@ -66,18 +42,27 @@ def cottage(lod):
         window(k, (3.0, 1.8, f + 0.03), 1.45, 1.2, GREEN)
         for e in (1, -1):
             for z in (-1.4, 1.2):
-                window(k, (e * w / 2, 1.8, z), 1.1, 1.15, GREEN, y=90 * e, panes=False)
+                window(k, (e * (w / 2 - 0.02), 1.8, z), 1.1, 1.15, GREEN, y=90 * e)
         # Porch.
         for x in (0.1, 1.9):
             k.box((0.12, 2.2, 0.12), (x, 1.1, f + 1.2), GREEN, **wood)
-        k.box((2.3, 0.08, 1.6), (1.0, 2.36, f + 0.72), RED, x=10, **tin)
-        k.box((0.75, 2.6, 0.75), (2.6, 4.7, -1.2), 0x9a5a44, rough=0.95, skin='stone')
+        k.m = Matrix.Translation((1.0, 0, 0))
+        shed(k, 2.4, 1.6, f - 0.02, 2.52, 0.28, 1, (RED, RED2))
+        k.m = Matrix.Identity(4)
+        k.box((0.75, 2.6, 0.75), (2.6, 4.7, -1.2), 0x8f6a58, **masonry)
+        for x in (2.42, 2.78):
+            k.lathe([(0.11, 0), (0.12, 0.05), (0.10, 0.12), (0.095, 0.42), (0.12, 0.46), (0.08, 0.46)], (x, 6.06, -1.2), (0, 1, 0), 0x8a5a44, 10, rough=0.9, skin='none')
         k.box((0.95, 0.16, 0.95), (2.6, 6.0, -1.2), STONE2, **stone)
         for i in range(7):
-            x = 2.15 + i * 0.3
-            k.ball((x, 1.03, f + 0.2), (0.17, 0.15, 0.15), [0x4f7a33, 0x5f8a3b][i % 2], 6, 4, rough=0.95)
-            k.ball((x + 0.03, 1.16, f + 0.26), (0.09, 0.07, 0.08), [0xc9384a, 0xe06aa0, 0xe9e2d2][i % 3], 5, 4, rough=0.9)
+            plant(k, (2.1 + i * 0.3, 0.92, f + 0.2), 0.34, seed=60 + i, pot=False, bloom=[0xa8303e, 0xc56a90, 0xd8d0c0][i % 3])
         k.box((2.2, 0.18, 0.3), (3.0, 0.9, f + 0.18), WOOD, **wood)
+        pipe(k, [(w / 2 + 0.06, 2.8, f + 0.1), (w / 2 + 0.06, 0.1, f + 0.1)], 0.045, 0x7a8078)
+        for i in range(5):
+            plant(k, ((-0.35, 2.2, 2.6, 3.4, 4.1)[i], 0.03, f + 0.45), 0.45, seed=70 + i, bloom=[0xa8303e, 0xc56a90, 0xd8d0c0][i % 3])
+        ware(k, 'chair', (0.35, 0.03, f + 0.75), 40, tint=0xd8e8d8)
+        ware(k, 'can', (1.75, 0.03, f + 0.4), 20, 0.9)
+        ware(k, 'bucket', (3.9, 0.03, f + 0.4), 0, 0.8)
+        firewood(k, (w / 2 + 0.25, 0.02, -1.2), 2.2, 0.95, y=90, seed=14, deep=0.36)
     else:
         k.box((2.9, 1.35, 0.05), (-2.2, 1.75, f + 0.73), GREEN, **wood)
         window(k, (3.0, 1.8, f + 0.03), 1.45, 1.2, GREEN, panes=False)
@@ -92,7 +77,7 @@ def tea_factory(lod):
     w, d = 16.0, 8.6
     plinth(k, w + 0.8, d + 1.4, down=3.6, courses=lod == 0)
     k.box((w, 9.0, d), (0, 4.5, 0), WHITE, rough=0.9)
-    sheets(k, w, d, 9.0, 2.0, 0.5, (0x9aa5a8, 0x8a969a), lod, WHITE)
+    sheets(k, w, d, 9.0, 2.0, 0.5, (0x8f989a, 0x828c8e), lod, WHITE)
     f = d / 2
     for i in range(4):
         y = 1.45 + i * 2.2
@@ -102,8 +87,12 @@ def tea_factory(lod):
                 x = -w / 2 + 0.95 + j * 1.76
                 if i == 0 and j == 4:
                     continue
-                k.box((1.36, 1.36, 0.05), (x, y, f + 0.01), GREEN, **wood)
-                k.add([(x - 0.6, y - 0.6, f + 0.05), (x + 0.6, y - 0.6, f + 0.05), (x + 0.6, y + 0.6, f + 0.05), (x - 0.6, y + 0.6, f + 0.05)], [[0, 1, 2, 3]], 0xf2c67a, rough=0.2, glow=True)
+                k.box((1.5, 0.07, 0.14), (x, y - 0.72, f + 0.05), 0xb0a898, **concrete)
+                for q in (-1, 1):
+                    k.box((0.07, 1.36, 0.10), (x + q * 0.645, y, f + 0.05), GREEN, **wood)
+                    k.box((1.36, 0.07, 0.10), (x, y + q * 0.645, f + 0.05), GREEN, **wood)
+                    k.box((0.03, 1.2, 0.03), (x + q * 0.3, y, f + 0.05), GREEN, **wood)
+                k.add([(x - 0.6, y - 0.6, f + 0.02), (x + 0.6, y - 0.6, f + 0.02), (x + 0.6, y + 0.6, f + 0.02), (x - 0.6, y + 0.6, f + 0.02)], [[0, 1, 2, 3]], 0xf2c67a, rough=0.2, glow=True)
                 k.box((0.05, 1.2, 0.03), (x, y, f + 0.06), GREEN, **wood)
                 k.box((1.2, 0.05, 0.03), (x, y + 0.15, f + 0.06), GREEN, **wood)
             for e in (1, -1):
@@ -117,14 +106,24 @@ def tea_factory(lod):
             k.add([(-w / 2 + 0.4, y - 0.6, z), (w / 2 - 0.4, y - 0.6, z), (w / 2 - 0.4, y + 0.6, z), (-w / 2 + 0.4, y + 0.6, z)], [[0, 1, 2, 3]], 0x4a5a50, rough=0.6)
     if lod == 0:
         door(k, (0.03, 0.05, f + 0.03), 1.8, 2.3, GREEN)
-        k.box((9.4, 1.0, 0.1), (0, 11.0, 1.6), GREEN, rough=0.7)
-        k.text('KANCHAN TEA ESTATE', (0, 11.0, 1.67), 0.72, WHITE, rough=0.7)
+        signboard(k, 'kanchan', (0, 11.0, 1.62), 9.4, 0.94)
         for x in (-4, 4):
             k.box((0.1, 1.6, 0.1), (x, 10.5, 1.5), 0x4a4b4e, rough=0.6)
-        k.cyl((6.2, 10.6, -2.2), (0, 1, 0), 0.42, 5.6, 0x7a7672, 9, r2=0.34, rough=0.8)
+        k.cyl((6.2, 10.6, -2.2), (0, 1, 0), 0.42, 5.6, 0x6c6560, 14, r2=0.34, rough=0.8, skin='none')
         for s in (-1, 1):
-            k.box((0.12, 2.4, 0.12), (s * 1.6, 1.2, f + 1.7), GREEN, **wood)
-        k.box((3.8, 0.1, 2.0), (0, 2.55, f + 0.9), 0x9aa5a8, x=7, **tin)
+            post(k, s * 1.6, f + 1.7, 0, 2.4, 0.06, GREEN)
+        shed(k, 3.8, 2.0, f - 0.02, 2.75, 0.3, 1, (0x8f989a, 0x828c8e))
+        for s in (-1, 1):
+            pipe(k, [(s * (w / 2 - 0.3), 8.9, f + 0.09), (s * (w / 2 - 0.3), 0.1, f + 0.09)], 0.06, 0x8a8f88)
+        for i in range(3):
+            sack(k, (2.6 + i * 0.95, 0.03, f + 0.45), 5 * i, 1.0, 3 - i)
+        ware(k, 'box', (-2.7, 0.03, f + 0.5), 0)
+        ware(k, 'box', (-2.7, 0.476, f + 0.5), 10)
+        ware(k, 'box', (-4.0, 0.03, f + 0.5), 94)
+        ware(k, 'drum', (-5.2, 0.03, f + 0.45), 0)
+        ware(k, 'drum', (-5.8, 0.03, f + 0.45), 50)
+        ware(k, 'basket', (1.9, 0.03, f + 0.5), 0, 1.9)
+        ware(k, 'basket', (1.45, 0.03, f + 0.9), 60, 1.9)
     else:
         k.box((9.4, 1.0, 0.1), (0, 11.0, 1.6), GREEN, rough=0.7)
         k.cyl((6.2, 10.6, -2.2), (0, 1, 0), 0.42, 5.6, 0x7a7672, 6, rough=0.8)
@@ -136,7 +135,8 @@ def station(lod):
     k = Kit(f'station_LOD{lod}')
     w, d = 11.4, 4.4
     plinth(k, w + 0.6, d + 2.6, courses=lod == 0)
-    k.box((w + 0.6, 0.4, d + 2.6), (0, 0.0, 0), STONE2, **stone)
+    k.box((w + 0.6, 0.4, d + 2.6), (0, 0.0, 0), STONE2, **masonry)
+    k.box((w + 0.7, 0.07, d + 2.7), (0, 0.18, 0), 0xa29a8c, bevel=0.0 if lod else 0.02, **concrete)
     k.box((w, 2.7, d - 1.0), (0, 1.5, -0.6), CREAM, rough=0.9)
     k.box((w + 0.05, 0.8, d - 0.95), (0, 0.58, -0.6), RED, rough=0.88)
     k.m = Matrix.Translation((0, 0, 0.3))
@@ -155,8 +155,10 @@ def station(lod):
         for i in range(30):
             k.box((0.3, 0.34 if i % 2 else 0.26, 0.03), (-5.85 + i * 0.403, 2.76, 3.52), [WHITE, GREEN][i % 2], rough=0.8)
         for x in (-2.6, 2.6):
-            k.box((1.8, 0.07, 0.42), (x, 0.66, 1.9), WOODL, **wood)
-            k.box((1.8, 0.42, 0.05), (x, 0.98, 1.68), WOODL, x=-8, **wood)
+            for i in range(4):
+                beam(k, (1.8, 0.035, 0.095), (x, 0.66, 1.75 + i * 0.105), GREEN)
+            for i in range(3):
+                beam(k, (1.8, 0.10, 0.03), (x, 0.84 + i * 0.13, 1.69 - i * 0.02), GREEN, x=-8)
             for s in (-0.8, 0.8):
                 k.box((0.08, 0.5, 0.4), (x + s, 0.42, 1.88), 0x3a3d3f, rough=0.6)
         k.cyl((0, 2.55, 2.2), (0, 0, 1), 0.36, 0.16, 0x23262a, 14, rough=0.5)
@@ -165,7 +167,16 @@ def station(lod):
         k.box((0.18, 0.03, 0.02), (0.07, 2.55, 2.32), 0x23262a, rough=0.5)
         for s in (-1, 1):
             k.box((0.12, 2.3, 0.12), (s * 1.5 + 4.2, 1.1, 3.45), WHITE, rough=0.8)
-        signboard(k, 'BATASIA', (4.2, 1.9, 3.5), 2.9, 0.78, MUSTARD, 0x23262a, 0.6)
+        signboard(k, 'batasia', (4.2, 1.9, 3.5), 2.9, 0.78)
+        printed(k, 'mural', (-w / 2 - 0.012, 1.85, -0.6), 2.4, 0.8, y=-90)
+        ware(k, 'suitcase', (-1.5, 0.2, 1.75), 10)
+        ware(k, 'suitcase', (-1.35, 0.2, 2.1), -25, 0.85)
+        sack(k, (0.2, 0.2, 1.5), 8, 0.9, 2)
+        ware(k, 'bucket', (5.3, 0.2, 1.3), 0, 0.85, tint=0xd08070)
+        for i in range(6):
+            plant(k, (-5.3 + i * 2.1, 0.2, 3.25), 0.45, seed=90 + i, bloom=[0xa8303e, 0xc07a30, 0xc56a90][i % 3])
+        bulbs(k, (-5.2, 2.6, 2.9), (5.2, 2.6, 2.9), 0.05, 9)
+        strips(k, -5.5, -4.7, 2.3, 1.3, 5, 4, 3)
     else:
         for x in (-3.9, 1.3):
             window(k, (x, 1.75, f + 0.03), 1.4, 1.15, GREEN, panes=False)

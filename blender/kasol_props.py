@@ -1,13 +1,11 @@
 """Roadside and riverside props for Kasol. Each under 1,500 triangles."""
 import sys, os, math, random
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from helpers import *
+from house_tools import *
 from mathutils import noise
 
 reset()
 Kit.skinned = True
-WOOD, WOOD2, WOODL = 0x7d4f30, 0x5c3a26, 0xa8733f
-FLAGS = [0x2f62a8, 0xf0ece0, 0xc23a2e, 0x3a8a4c, 0xe7b02f]
 obs = []
 
 
@@ -65,10 +63,10 @@ def milestone():
         pts = [(-w, y), (w, y)] + [(math.cos(a) * w, y + h - w + math.sin(a) * w) for a in [math.pi * i / 10 for i in range(11)]]
         ring = lambda z: [(p[0], p[1], z) for p in pts]
         k.loft([ring(d / 2), ring(-d / 2)], col, **kw)
-    slab(0.25, 0.86, 0.17, -0.1, 0xf1ecdf, rough=0.85)
+    slab(0.25, 0.86, 0.17, -0.1, 0xe4ddcb, rough=0.9)
     pts = [(math.cos(a), math.sin(a)) for a in [math.pi * i / 10 for i in range(11)]]
-    k.loft([[(p[0] * 0.262, 0.51 + p[1] * 0.262, z) for p in pts] for z in (0.1, -0.1)], 0xe9b32c, rough=0.8)
-    k.box((0.66, 0.16, 0.36), (0, -0.02, 0), 0xc6beae, bevel=0.03, rough=0.95)
+    k.loft([[(p[0] * 0.262, 0.51 + p[1] * 0.262, z) for p in pts] for z in (0.1, -0.1)], 0xd9a02a, rough=0.85)
+    k.box((0.66, 0.16, 0.36), (0, -0.02, 0), 0xb0a898, bevel=0.03, **concrete)
     done(k, 900, ao=0.3, ao_dist=0.4)
 
 
@@ -80,24 +78,28 @@ def fence():
     k = Kit('fence')
     rnd = random.Random(5)
     for x in (-2, 0):
-        k.box((0.12, 1.5, 0.12), (x, 0.3, 0), WOOD2, z=rnd.uniform(-3, 3), rough=0.95, skin='wood')
+        k.tube([(x, -0.5, 0), (x + rnd.uniform(-0.03, 0.03), 0.4, 0), (x + rnd.uniform(-0.06, 0.06), 1.12, 0.02)], [0.065, 0.06, 0.05], WOOD2, 6, rough=0.95, skin='wood')
     for y in (0.35, 0.72, 0.98):
-        k.box((4.1, 0.1, 0.05), (0, y, 0.07), [WOODL, 0x93806a][int(y * 10) % 2], z=rnd.uniform(-0.8, 0.8), rough=0.95, skin='wood')
-    done(k, 80, ao=0.2, ao_dist=0.4)
+        j = rnd.uniform(-0.03, 0.03)
+        k.tube([(-2.06, y, 0.07), (-0.9, y + j, 0.075), (0.4, y - j, 0.07), (2.06, y + j * 0.4, 0.07)], [0.045, 0.04, 0.042, 0.034], [WOODL, 0x8c7c68][int(y * 10) % 2], 5, rough=0.95, skin='wood')
+    done(k, 200, ao=0.3, ao_dist=0.4)
 
 
 fence()
 
 
 def woodpile():
-    k = Kit('woodpile', 0.8)
-    rnd = random.Random(6)
-    for row in range(5):
-        for i in range(7 - row):
-            r = 0.12 * rnd.uniform(0.85, 1.05)
-            k.cyl(((i - (6 - row) / 2) * 0.25, 0.12 + row * 0.215, rnd.uniform(-0.05, 0.05)), (0, 0, 1), r, 1.0, [0x6a4a33, 0x7a573b][(i + row) % 2], 6, rough=0.95, skin='bark')
-            k.cyl(((i - (6 - row) / 2) * 0.25, 0.12 + row * 0.215, 0.5), (0, 0, 1), r * 0.8, 0.03, 0xc99b62, 6, rough=0.95, skin='wood')
-    done(k, 1500, ao=0.4, ao_dist=0.4)
+    """Deodar split for the winter, stacked between stakes."""
+    k = Kit('woodpile')
+    firewood(k, (0, 0, 0), 2.1, 1.0, seed=12, deep=0.62)
+    for s in (-1, 1):
+        beam(k, (0.07, 1.25, 0.07), (s * 1.10, 0.55, 0.12), WOOD2, z=s * -4)
+    # An old sheet on top, held down with stones.
+    tin(k, 2.4, 0.42, -1.2, 1.20, 0.12, 1, 0, (0x8f9698, 0x7f8688), rust=0.9)
+    tin(k, 2.4, 0.42, -1.2, 1.20, 0.12, -1, 0, (0x8f9698, 0x7f8688), rust=0.9)
+    for x, z in ((-0.7, 0.1), (0.2, -0.12), (0.85, 0.08)):
+        k.ball((x, 1.25, z), (0.13, 0.07, 0.10), 0x8c857a, 8, 5, y=x * 90, **stone)
+    done(k, 3600, ao=0.55, ao_dist=0.5)
 
 
 woodpile()
@@ -105,42 +107,46 @@ woodpile()
 
 def table():
     """Chai table with two benches and steel tumblers."""
-    k = Kit('table', 0.8)
-    k.box((1.5, 0.07, 0.75), (0, 0.74, 0), WOODL, bevel=0.012, rough=0.8, skin='wood')
-    for x in (-0.6, 0.6):
-        k.box((0.08, 0.74, 0.6), (x, 0.36, 0), WOOD2, rough=0.85, skin='wood')
+    k = Kit('table')
+    for i in range(5):
+        beam(k, (1.5, 0.045, 0.145), (0, 0.745, (i - 2) * 0.152), 0x84664a)
+    for x in (-0.58, 0.58):
+        beam(k, (0.07, 0.06, 0.70), (x, 0.69, 0), WOOD2)
+        for z in (-0.27, 0.27):
+            beam(k, (0.07, 0.72, 0.07), (x, 0.35, z), WOOD2, x=z * 18)
+    beam(k, (1.2, 0.06, 0.05), (0, 0.30, 0), WOOD2)
     for s in (-1, 1):
-        k.box((1.5, 0.06, 0.28), (0, 0.44, s * 0.72), 0x2f7f7c, bevel=0.01, rough=0.8)
+        for i in (-1, 1):
+            beam(k, (1.5, 0.04, 0.135), (0, 0.45, s * 0.72 + i * 0.072), TEAL)
         for x in (-0.6, 0.6):
-            k.box((0.07, 0.44, 0.24), (x, 0.21, s * 0.72), WOOD2, rough=0.85, skin='wood')
+            beam(k, (0.06, 0.43, 0.24), (x, 0.215, s * 0.72), WOOD2)
+    steel = dict(rough=0.3, skin='none')
     for x, z in ((-0.3, 0.15), (0.25, -0.12), (0.4, 0.16)):
-        k.cyl((x, 0.83, z), (0, 1, 0), 0.033, 0.1, 0xb87838, 8, r2=0.04, rough=0.3)
-    k.lathe([(0.075, 0), (0.09, 0.05), (0.07, 0.12), (0.03, 0.14), (0, 0.145)], (0, 0.775, 0.02), (0, 1, 0), 0xb8b8b4, 10, rough=0.3, metal=0.8)
-    done(k, 500, ao=0.4, ao_dist=0.6)
+        k.lathe([(0, 0), (0.027, 0), (0.033, 0.095), (0.030, 0.093), (0.029, 0.075), (0, 0.075)], (x, 0.768, z), (0, 1, 0), 0x9a958a, 10, **steel)
+        k.cyl((x, 0.846, z), (0, 1, 0), 0.029, 0.004, 0x8a5a30, 10, **steel)
+    k.lathe([(0, 0), (0.085, 0), (0.10, 0.05), (0.078, 0.12), (0.035, 0.145), (0.012, 0.15), (0.014, 0.175), (0, 0.18)], (0, 0.768, 0.02), (0, 1, 0), 0x8f8b82, 14, **steel)
+    k.tube([(0.085, 0.82, 0.02), (0.15, 0.87, 0.02), (0.165, 0.90, 0.02)], [0.016, 0.011, 0.009], 0x8f8b82, 6, **steel)
+    k.ring((0, 0.895, 0.02), (0, 0, 1), 0.075, 0.005, 0x26221e, 10, 4, a0=0, a1=180, **steel)
+    packet(k, 'chips', (-0.52, 0.77 + 0.065, -0.12), (0.12, 0.13, 0.03), (0, 0, 0.125, 0.5), y=25)
+    done(k, 2600, ao=0.5, ao_dist=0.5)
 
 
 table()
 
 
 def prayer_poles():
-    """Two poles with five strings of prayer flags, 14 m along x."""
+    """Two poles with strings of prayer flags, 14 m along x."""
     k = Kit('prayer_flags')
     for x in (-7, 7):
-        k.tube([(x, -1, 0), (x, 6.2, 0)], [0.09, 0.05], WOOD, 6, rough=0.9, skin='wood')
-        # A tall single-colour darchog beside each pole.
-        c = FLAGS[0 if x < 0 else 2]
-        n = 6
-        v = [(x + 0.08 + w * 0.42, 5.9 - i * 0.62, 0) for i in range(n + 1) for w in (0, 1)]
-        k.add(v, [[2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1] for i in range(n)], c, cols=[hexlin(c)] * len(v), rough=0.9, wave=True)
+        k.tube([(x, -1, 0), (x + 0.02, 2.6, 0.02), (x, 6.2, 0)], [0.085, 0.07, 0.045], WOOD, 8, rough=0.9, skin='wood')
+        # A tall single-colour darchog beside each pole, tied every foot.
+        c = mixc(hexlin(FLAGS[0 if x < 0 else 2]), (0.45, 0.42, 0.38), 0.2)
+        n = 12
+        v = [(x + 0.06 + w * 0.14, 5.9 - i * 0.31, 0.05 * math.sin(i * 1.3 + w)) for i in range(n + 1) for w in range(4)]
+        k.add(v, [[4 * i + w, 4 * i + 4 + w, 4 * i + 5 + w, 4 * i + 1 + w] for i in range(n) for w in range(3)], 0, cols=[c] * len(v), rough=0.9, wave=True, skin='none')
     for z, y0, y1, sag in ((0, 6.0, 5.8, 1.0), (0.06, 5.2, 5.9, 1.3), (-0.06, 5.9, 4.8, 1.2)):
-        n = 32
-        q = [Vector((-7 + 14 * i / n, y0 + (y1 - y0) * i / n - sag * 4 * (i / n) * (1 - i / n), z)) for i in range(n + 1)]
-        for i in range(n):
-            a, b = q[i].lerp(q[i + 1], 0.06), q[i].lerp(q[i + 1], 0.94)
-            c, dn = FLAGS[i % 5], Vector((0, -0.42, 0))
-            k.add([a, b, b + dn, a + dn], [[0, 3, 2, 1]], c, cols=[hexlin(c)] * 4, rough=0.9, wave=True)
-        k.add([v for p in q for v in (p + Vector((0, 0.012, 0)), p - Vector((0, 0.012, 0)))], [[2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2] for i in range(n)], 0x3b3230, rough=0.9)
-    done(k, 600)
+        flags(k, (-7, y0, z), (7, y1, z), sag, 36, 0.36)
+    done(k, 3400)
 
 
 prayer_poles()
@@ -162,15 +168,16 @@ def wall():
     """Dry-stone retaining wall, 4 m along x, dropping 2 m."""
     k = Kit('stone_wall')
     rnd = random.Random(9)
-    for row in range(5):
+    k.box((4.0, 2.25, 0.40), (0, -0.66, 0), STONE2, **masonry)
+    for row in range(2):
         x = -2.0
         while x < 2.0:
-            w = min(rnd.uniform(0.45, 0.85), 2.0 - x)
-            if w < 0.2:
+            w = min(rnd.uniform(0.28, 0.62), 2.0 - x)
+            if w < 0.12:
                 break
-            k.box((w * 0.97, 0.47, 0.5), (x + w / 2, 0.25 - row * 0.46, rnd.uniform(-0.03, 0.03)), [0x9b9284, 0x877e72, 0xa8a091, 0x7b746a][rnd.randrange(4)], rough=0.95, skin='stone')
+            k.box((w * 0.98, 0.24 - row * 0.05, 0.50), (x + w / 2, 0.38 - row * 0.20 + rnd.uniform(-0.02, 0.02), rnd.uniform(-0.03, 0.03)), [0x9b9284, 0x877e72, 0xa8a091, 0x7b746a][rnd.randrange(4)], y=rnd.uniform(-4, 4), z=rnd.uniform(-2, 2), bevel=0.035, **stone)
             x += w
-    done(k, 500, ao=0.3, ao_dist=0.4, ground=False)
+    done(k, 1400, ao=0.4, ao_dist=0.4, ground=False)
 
 
 wall()

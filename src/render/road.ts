@@ -105,48 +105,69 @@ function weathered(marks: THREE.Texture) {
         float rut = max(exp(-pow((across - .95)*2.4, 2.)), exp(-pow((across - 2.6)*2.4, 2.)));
         float cloudy = tn(wp*.25)*.6 + tn(wp*1.)*.4;
 
-        // ---- the shoulder: packed earth and gravel, then grass
-        vec3 soil = surfC2(vHazeP.xz*${per('soil')}, ${layer('soil')}, gx*${per('soil')}, gy*${per('soil')}, ${mean('soil')});
-        vec3 soilN = surfN(vHazeP.xz*${per('soil')}, ${layer('soil')}, gx*${per('soil')}, gy*${per('soil')});
-        // The tar's edge is eaten away, following the stones beneath.
-        float rim = 3.62 + (tn(wp*.75) - .5)*.34 + (tn(wp*3.) - .5)*.20 + (soilN.z - .5)*.16;
-        float tar = 1. - smoothstep(rim - .05, rim + .05, across);
-        vec3 c = soil*vec3(.86, .88, .90)*(.72 + .5*cloudy);
-        // Gravel thrown to the side by passing lorries.
-        c = mix(c, c*vec3(1.08, 1.13, 1.2) + .012, smoothstep(5.2, 3.9, across));
-        grit = vec3(soilN.x, 0., soilN.y)*.9;
-        float grown = smoothstep(4.7, 6.2, across + (cloudy - .5)*1.9 + (soilN.z - .5)*.5);
+        // ---- the shoulder: broken stone and dust, then earth with needles and dead leaves on it, then grass
+        const float P = ${per('gravel')}, E = ${per('soil')};
+        vec3 stones = surfC2(vHazeP.xz*P, ${layer('gravel')}, gx*P, gy*P, ${mean('gravel')});
+        vec3 stonesN = surfN(vHazeP.xz*P, ${layer('gravel')}, gx*P, gy*P);
+        vec3 soil = surfC2(vHazeP.xz*E, ${layer('soil')}, gx*E, gy*E, ${mean('soil')});
+        vec3 soilN = surfN(vHazeP.xz*E, ${layer('soil')}, gx*E, gy*E);
+        // The same dust lies over everything: grey, and paler than the stones it came from.
+        vec3 grime = vec3(.218, .204, .176)*(.80 + .4*cloudy);
+        float earthy = smoothstep(-.18, .18, (across - 5.0) + (cloudy - .5)*2.2 + (soilN.z - stonesN.z)*.9);
+        vec3 c = mix(mix(stones*vec3(.88, .92, .98), grime, .30), soil*vec3(.98, 1.02, 1.02), earthy);
+        vec3 sideN = mix(stonesN, soilN, earthy);
+        grit = vec3(sideN.x, 0., sideN.y)*1.1;
+        // The tar's edge is eaten away in bites, and stones lie loose along it.
+        float bites = (tn(wp*.5) - .5)*.62 + (tn(wp*1.7 + 5.) - .5)*.34 + (tn(wp*6.) - .5)*.13;
+        float rim = 3.66 + bites*(.75 + .8*vBroken);
+        float tar = 1. - smoothstep(rim - .035, rim + .045, across + (stonesN.z - .5)*.22);
+        float grown = smoothstep(4.9, 6.3, across + (cloudy - .5)*2.1 + (soilN.z - .5)*.6);
         if (grown > .01) {
           vec3 g = surfC2(vHazeP.xz*${per('grass')}, ${layer('grass')}, gx*${per('grass')}, gy*${per('grass')}, ${mean('grass')});
-          c = mix(c, g*vec3(1.15, 1.05, 1.1), grown*.85);
+          c = mix(c, g*vec3(.46, .60, .62), grown*.8);
         }
         float asphaltH = .5;
         if (tar > .001) {
           vec2 q = vHazeP.xz*${per('asphalt')}, dx = gx*${per('asphalt')}, dy = gy*${per('asphalt')};
-          vec3 a = surfC2(q, ${layer('asphalt')}, dx, dy, ${mean('asphalt')});
-          a = mix(${mean('asphalt')}, a, .62);
-          vec3 n = uDetail > .5 ? surfN(q, ${layer('asphalt')}, dx, dy) : vec3(0., 0., .5);
+          vec2 q2 = vHazeP.zx*${per('pale')}, dx2 = gx.yx*${per('pale')}, dy2 = gy.yx*${per('pale')};
+          vec3 a = surfC(q, ${layer('asphalt')}, dx, dy), old = surfC(q2, ${layer('pale')}, dx2, dy2);
+          vec3 n = surfN(q, ${layer('asphalt')}, dx, dy), n2 = surfN(q2, ${layer('pale')}, dx2, dy2);
+          // Where the tar has bleached and lost its binder the pale stones show; which part is which never repeats.
+          float bleached = smoothstep(.36, .62, tn(wp*.125 + 3.)*.45 + tn(wp*.5)*.33 + tn(wp*2.)*.22 + (n2.z - n.z)*.25 - rut*.07);
+          a = mix(a*1.45, old*.72, bleached);
+          n = mix(n, n2.yxz, bleached);
           asphaltH = n.z;
-          // Sun-bleached overall; tyres polish and darken their tracks; new patches are blacker.
-          a *= mix(1.42, 1.08, rut*.75)*(.80 + .40*cloudy);
-          a = mix(a, a*vec3(.52, .53, .56), mark.b*.85);
+          // Thirty metres of real road seen from the air: tyre tracks, stains and joins that run along it.
+          vec2 rq = vec2(vLane.x*${(2 * HALF_W / TEX_LEN).toFixed(4)} + .31, vLane.y), rx = dFdx(rq), ry = dFdy(rq);
+          vec3 wide = surfC(rq, ${layer('broad')}, rx, ry)/${mean('broad')};
+          a *= mix(vec3(1.), clamp(wide, .45, 1.9), .75);
+          // Tyres polish and darken their tracks; new patches are blacker, with a bead of tar round the rim.
+          a *= mix(1.05, .84, rut*.8)*(.84 + .32*cloudy);
+          a = mix(a, a*vec3(.50, .51, .54), mark.b*.85);
           // Oil down the middle of each lane.
-          a *= 1. - .22*exp(-pow((across - 1.75)*2.6, 2.))*tn(wp*.5 + 3.);
-          // Earth blown and washed in from the edge, caught between the stones.
-          float dust = smoothstep(2.5, 3.7, across + (cloudy - .5)*1.3)*.62 + .10*smoothstep(.5, .8, cloudy)*(1. - rut);
-          a = mix(a, soil*1.05, clamp(dust*(1.25 - n.z*.9), 0., 1.));
+          a *= 1. - .30*exp(-pow((across - 1.75)*2.4, 2.))*smoothstep(.3, .8, tn(wp*.5 + 3.));
+          // Dust blown and washed in from the edge settles between the stones first.
+          float dust = smoothstep(2.35, 3.75, across + (cloudy - .5)*1.7 + (tn(wp*1.3) - .5)*.7)*.85 + .20*smoothstep(.45, .8, cloudy)*(1. - rut*.7);
+          dust *= 1. - .55*uWet;
+          a = mix(a, grime, clamp(dust*(1.15 - n.z*.75), 0., .92));
+          // Grit collects against the crumbling edge, thinning out towards the wheels.
+          float loose = smoothstep(.55, .75, stonesN.z + smoothstep(2.6, 3.7, across + (cloudy - .5)*1.2)*.42 - .28);
+          a = mix(a, stones*vec3(.86, .90, .96), loose*.9);
+          n = mix(n, stonesN, loose);
           float split = mark.g*(1. - mark.b);
-          a *= 1. - .55*split;
+          a *= 1. - .62*split;
           // Paint stays on the high stones and wears off where wheels cross.
-          float left = mark.r*smoothstep(.12, .52, n.z*.55 + tn(wp*2.)*.42 + tn(wp*9.)*.22 - .16*rut + .10);
-          a = mix(a, vec3(.60, .58, .52)*(.72 + .4*n.z), left*.86);
-          c = mix(c, a, tar);
-          grit = mix(grit, vec3(n.x, 0., n.y)*mix(.75, .4, max(left, rut*.5)), tar);
-          gloss = mix(.95, mix(.80, .66, rut) - .08*mark.b + split*.15, tar);
+          float left = mark.r*smoothstep(.34, .72, n.z*.55 + tn(wp*2.)*.40 + tn(wp*9.)*.22 - .16*rut)*(1. - loose);
+          a = mix(a, vec3(.50, .485, .44)*(.70 + .4*n.z), left*.80);
+          c = mix(c, a*vec3(.905, 1., .985), tar);
+          grit = mix(grit, vec3(n.x, 0., n.y)*mix(1.05, .7, max(left, rut*.5)), tar);
+          gloss = mix(.96, mix(.86, .70, rut)*mix(1., 1.1, clamp(dust, 0., 1.)) - .06*mark.b, tar);
+          // The broken edge stands a finger's width above the stones, so it has a dark side.
+          c *= 1. - .35*smoothstep(.0, .5, tar)*smoothstep(1., .5, tar);
         }
         diffuseColor.rgb = c*vColor.rgb;
 
-        float hole = 0., bumpy = mix(soilN.z, asphaltH, tar);
+        float hole = 0., bumpy = mix(sideN.z, asphaltH, tar);
         if (vBroken*tar > .01) {
           // Worst where wheels run and at the crumbling edge.
           float worn = vBroken*tar*(.86 + .14*max(rut, smoothstep(2.7, 3.5, across)));
@@ -161,15 +182,15 @@ function weathered(marks: THREE.Texture) {
           const float G = 1.6;
           vec3 gravel = surfC(vHazeP.xz*G, ${layer('cobble')}, gx*G, gy*G)*vec3(.62, .54, .44);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb*(.55 + .5*tn(wp*22.)), crumb*.75*worn);
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(soil*.72, gravel, .5), hole*.96)*(1. - .62*shade)*(1. + .45*lit*(1. - shade));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(soil*.8, gravel, .5), hole*.96)*(1. - .62*shade)*(1. + .45*lit*(1. - shade));
           gloss = mix(gloss, .95, hole);
           if (uDetail > .5) grit = mix(grit, vec3(surfN(vHazeP.xz*G, ${layer('cobble')}, gx*G, gy*G).xy, 0.).xzy*1.2, hole);
         }
         float puddle = 0.;
         if (uWet > .01) {
           float low = tn(wp*.25)*.62 + tn(wp*1.)*.28 + rut*.16 + hole*.3;
-          puddle = tar*smoothstep(.80 - .24*uWet, .88 - .24*uWet, low);
-          diffuseColor.rgb *= 1. - uWet*mix(.30, mix(.40, .62, puddle), tar);
+          puddle = mix(.45, 1., tar)*smoothstep(.80 - .24*uWet, .88 - .24*uWet, low);
+          diffuseColor.rgb *= 1. - uWet*mix(.48, mix(.54, .74, puddle), tar);
           grit *= 1. - puddle;
         }
         float white = 0.;
@@ -193,7 +214,7 @@ function weathered(marks: THREE.Texture) {
       .replace('#include <normal_fragment_maps>', `
         normal = normalize(normal + mat3(viewMatrix)*grit);`)
       .replace('#include <opaque_fragment>', `
-        float film = uWet*tar*(1. - white);
+        float film = uWet*mix(.34, 1., tar)*(1. - white), shine = 0.;
         if (film > .01) {
           vec3 look = normalize(vHazeP - cameraPosition);
           float near = 1. - smoothstep(12., 34., away);
@@ -205,9 +226,15 @@ function weathered(marks: THREE.Texture) {
           float graze = pow(1. - clamp(dot(-look, n), 0., 1.), 5.);
           vec3 mirror = skyColor(r);
           mirror += uSunTint * 2.2 * pow(max(dot(r, uSunDir), 0.), mix(60., 260., puddle)) * step(0., uSunDir.y) * (1. - uRain);
-          outgoingLight = mix(outgoingLight, mirror, clamp((.035 + .9*graze)*mix(.55, 1., puddle), 0., .82)*film);
+          shine = clamp((.035 + .9*graze)*mix(.50, 1., puddle), 0., .82)*film;
+          outgoingLight = mix(outgoingLight, mirror, shine);
+          // Drops burst where they land.
+          if (uRain*near > .01) { vec2 g = wp*5.3, i = floor(g); float h = th(i), n = uTime*2.3 + h*7., a = fract(n); vec2 o = fract(g) - .5 - (vec2(th(i + floor(n)), th(i + floor(n) + 5.)) - .5)*.7;
+            outgoingLight += uHorizon*.55*uRain*near*smoothstep(.075, .02, length(o))*smoothstep(.16, .0, a); }
         }
-        #include <opaque_fragment>`)
+        #include <opaque_fragment>
+        // More than 1 tells Wet.ts how much of a mirror this is.
+        gl_FragColor.a = 1. + shine;`)
   }
 }
 

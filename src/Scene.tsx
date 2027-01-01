@@ -5,20 +5,28 @@ import { covered } from './life/hull.ts'
 import { Look } from './bike/Look.ts'
 import { CameraRig } from './bike/CameraRig.ts'
 import { lookBehind } from './bike/mirrors.ts'
-import { BikeStand } from './bike/bikeModel.ts'
+import { BikeStand, REST } from './bike/bikeModel.ts'
 import { BIKES } from './bike/spec.ts'
 import { RideAudio } from './audio/RideAudio.ts'
 import { listen } from './audio/listen.ts'
 import { stayAwake } from './core/awake.ts'
 import { look, useGarage } from './core/garage.ts'
 import { Input, type Action } from './core/input.ts'
-import { KEEP_BEHIND, LOOKAHEAD, loop, origin, perf, ride, saveRide } from './core/ride.ts'
+import { handsOn } from './core/modes.ts'
+import { engagement } from './bike/drivetrain.ts'
+import { spot, STEPS } from './core/lesson.ts'
+import { endLesson, KEEP_BEHIND, LOOKAHEAD, loop, origin, perf, ride, saveRide, school } from './core/ride.ts'
+import { Feel } from './core/rumble.ts'
 import { useUi, type CameraMode, type Quality } from './core/store.ts'
 import { Garage } from './garage/Garage.ts'
-import { loadRegion, loadRide, regionReady } from './render/assets.ts'
+import { loadRegion, loadRide, regionReady, rest } from './render/assets.ts'
 import { atmos, createSky } from './render/atmosphere.ts'
 import { detail } from './render/ground.ts'
+import { banks, follow } from './render/banks.ts'
 import { Daylight } from './render/Daylight.ts'
+import { adapt } from './render/Eyes.ts'
+import { exposure } from './render/Grade.ts'
+import { drip } from './render/visor.ts'
 import { Precipitation } from './render/Precipitation.ts'
 import { Marks } from './render/Marks.ts'
 import { Splash } from './render/Splash.ts'
@@ -35,17 +43,21 @@ import { TileManager } from './world/TileManager.ts'
 import { RoadView } from './world/RoadView.ts'
 import { River } from './world/River.ts'
 import { Verge } from './world/Verge.ts'
+import { Crags } from './world/Crags.ts'
+import { Shade } from './render/Shade.ts'
+import { sharpen } from './render/surfaces.ts'
 import { Scatter } from './world/Scatter.ts'
 import { damp, smoothstep } from './world/noise.ts'
 import type { Region } from './world/regions.ts'
 import type { World } from './world/World.ts'
-import type { Bike } from './bike/physics.ts'
+import { LANE, type Bike } from './bike/physics.ts'
 
 /** `pixels` is in millions: sharp screens are drawn a little softer rather than slower. */
 const TIERS: Record<Quality, { dpr: number; pixels: number; shadow: number; reach: number; trees: number; near: number; verge: number; tea: number; drops: number }> = {
   low: { dpr: 1, pixels: 1.1, shadow: 0, reach: 0, trees: 420, near: 32, verge: 30, tea: 0, drops: 0.35 },
   medium: { dpr: 1.25, pixels: 1.7, shadow: 1024, reach: 55, trees: 620, near: 45, verge: 55, tea: 45, drops: 0.7 },
   high: { dpr: 1.75, pixels: 2.2, shadow: 2048, reach: 62, trees: 1080, near: 60, verge: 85, tea: 72, drops: 1 },
+  ultra: { dpr: 2, pixels: 3.9, shadow: 4096, reach: 72, trees: 1450, near: 92, verge: 115, tea: 100, drops: 1 },
 }
 /** Regions are fetched when the road ahead comes within this many metres of them. */
 const SIGHT = 2600
@@ -76,6 +88,7 @@ function Ride() {
     const sun = new THREE.DirectionalLight(0xffffff, 1)
     const fill = new THREE.HemisphereLight(0xffffff, 0xffffff, 1)
     const daylight = new Daylight(gl, scene, sun, fill)
+    const shade = new Shade()
     const falling = new Precipitation()
     const lamps = new Lamps(world)
     const { owned } = useGarage.getState()
@@ -87,6 +100,7 @@ function Ride() {
     const sky = createSky()
     const road = new RoadView(world, tiles, assets.world, Math.min(8, gl.capabilities.getMaxAnisotropy()), quality === 'low')
     const scatter = new Scatter(tiles, assets.world)
+    const crags = new Crags(world, assets.world)
     const verge = new Verge(world, tiles, assets.world)
     const river = new River(world)
     const falls = new Falls(world)
@@ -101,17 +115,29 @@ function Ride() {
     life.adopt(assets.world)
     const rig = new CameraRig()
     rig.covered = (x, z, near) => covered(ride.world, life.traffic.cars, ride.bike.s, x, z, near)
-    const outside = [sky, tiles.group, road.group, scatter.group, verge.mesh, river.mesh, falls.mesh, walls.mesh, tea.group, train.group, life.group, splash.mesh, marks.mesh, falling.group]
-    root.add(...outside, lamps.group, sun, sun.target, fill, stand.root, garage.group)
-    return { world, tiles, sun, daylight, falling, lamps, stand, garage, outside, root, road, scatter, verge, river, falls, walls, tea, train, life, splash, marks, rig, photo: new PhotoRig(gl.domElement), eyes: new Look(gl.domElement, riding), audio: new RideAudio(ride.bike.spec, world.seed) }
+    const outside = [sky, tiles.group, road.group, scatter.group, crags.group, verge.mesh, river.mesh, falls.mesh, walls.mesh, tea.group, train.group, life.group, splash.mesh, marks.mesh, falling.group]
+    root.add(...outside, lamps.group, sun, sun.target, shade.near, shade.near.target, shade.far, shade.far.target, fill, stand.root, garage.group)
+    return { world, tiles, sun, shade, daylight, falling, lamps, stand, garage, outside, root, road, scatter, crags, verge, river, falls, walls, tea, train, life, splash, marks, rig, photo: new PhotoRig(gl.domElement), eyes: new Look(gl.domElement, riding), audio: new RideAudio(ride.bike.spec, world.seed) }
   }, [gl, scene, assets])
 
   useEffect(() => {
-    const { root, tiles, road, scatter, verge, river, falls, walls, tea, train, life, splash, marks, stand, garage, outside, audio, rig, photo, eyes, daylight, falling, lamps } = parts
+    const { root, tiles, road, scatter, crags, verge, river, falls, walls, tea, train, life, splash, marks, stand, garage, outside, audio, rig, photo, eyes, daylight, shade, falling, lamps } = parts
     scene.add(root)
     tiles.extendRoad(ride.bike.s + LOOKAHEAD, 0)
 
     const ui = useUi.getState
+    const say = (word: string) => {
+      loop.word = word
+      loop.wordUntil = loop.time + 1.8
+    }
+    /** The rider's boot on the gear lever. */
+    const kick = (by: 1 | -1, half: boolean) => {
+      const { box, v, spec } = ride.bike
+      const done = box?.change(by, v, spec.wheelRadius, half)
+      if (done === 'crunch') say(by > 0 || half ? 'Crunch. Clutch in, or throttle shut' : 'Crunch. Clutch in to change down')
+      else if (done === 'overrev') say('Too fast for that gear')
+      else if (done !== 'none') loop.wordUntil = 0
+    }
     const act = (a: Action) => {
       const s = ui()
       if (a === 'start') return s.set({ title: false })
@@ -121,11 +147,17 @@ function Ride() {
         else if (s.places) s.set({ places: false })
         else if (s.photo) s.set({ photo: false })
         else if (s.passport) s.set({ passport: false })
+        else if (s.controls) s.set({ controls: false })
         else if (s.menu) s.set({ menu: false })
         else s.set({ rest: null })
         return
       }
       if (a === 'mute') return s.set({ muted: !s.muted })
+      if (school) {
+        // One thing at a time: the garage, the journeys and the rest wait until the lesson is over.
+        if (a === 'places' || a === 'stop') return s.menu ? undefined : school.card.step < STEPS.length ? school.skip() : endLesson()
+        if (a === 'garage' || a === 'passport' || a === 'photo' || a === 'auto') return s.set({ notice: 'That can wait until after the lesson.' })
+      }
       if (a === 'garage') return s.loading ? undefined : s.set({ garage: !s.garage, menu: false, places: false, title: false })
       // Only the way out works in the garage; the rest are riding controls.
       if (s.garage) return a === 'menu' ? s.set({ garage: false }) : undefined
@@ -141,10 +173,26 @@ function Ride() {
       else if (a === 'headlight') s.set({ headlight: headlightOn(s.headlight) ? 'off' : 'on' })
       else if (a === 'auto') s.set({ auto: !s.auto, title: false, rest: null })
       else if (a === 'up' || a === 'down') {
-        if (s.gearbox === 'manual') bike.change(a === 'up' ? 1 : -1)
-        else s.set({ notice: 'The gearbox is changing by itself. Choose Manual in the settings to change gear yourself.' })
+        if (bike.box) kick(a === 'up' ? 1 : -1, false)
+        else if (s.riding !== 'easy') bike.change(a === 'up' ? 1 : -1)
+        else s.set({ notice: 'The gearbox is changing by itself. Choose Semi or Manual in the settings to change gear yourself.' })
+      } else if (a === 'half-up' || a === 'half-down') kick(a === 'half-up' ? 1 : -1, true)
+      else if (a === 'neutral') kick(bike.box?.gear === 2 ? -1 : 1, true)
+      else if (a === 'starter') {
+        const { box } = bike
+        loop.woke = !!box && !box.on && box.start()
+        if (box && !box.on && !loop.woke && !box.cranking) say('Pull the clutch, or find neutral, to start')
+      } else if (a === 'kill') {
+        if (bike.box?.on && !loop.woke) bike.box.kill()
+      } else if (a === 'signal-left' || a === 'signal-right') {
+        const way = a === 'signal-left' ? -1 : 1
+        loop.signal = loop.signal === way ? 0 : way
+        loop.signalAt = loop.time
+      } else if (a === 'debug') s.set({ debug: !s.debug })
+      else if (a === 'lost') {
+        if (!s.menu && !s.garage) s.set({ menu: true, title: false, places: false, notice: 'The controller has gone quiet, so the ride is waiting. Reconnect it and carry on.' })
       } else if (a === 'cruise') {
-        if (!s.auto && !s.rest) bike.hold()
+        if (!s.auto && !s.rest && !bike.box) bike.hold()
       } else if (a === 'stop') {
         if (s.rest) s.set({ rest: null })
         else if (loop.stop) loop.stop = null
@@ -153,7 +201,7 @@ function Ride() {
           s.set({ title: false })
         } else s.set({ notice: 'Nowhere to pull over just here. There is a chai stall, a shrine or a view every few kilometres.' })
       }
-      else if (a === 'menu') s.set({ menu: !s.menu, title: false })
+      else if (a === 'menu') s.set(s.controls ? { controls: false } : { menu: !s.menu, title: false })
       else if (a === 'reset' && bike.crashed === 0) {
         s.set({ rest: null })
         loop.stop = null
@@ -179,6 +227,7 @@ function Ride() {
       loop.fade = 1
       lamps.douse()
       garage.enter(outside)
+      shade.outdoors = false
       const g = useGarage.getState()
       garage.start(look(g.owned, g.view).spec)
     }
@@ -192,11 +241,14 @@ function Ride() {
       if (!garage.inside) return
       loop.fade = 1
       garage.leave(camera as THREE.PerspectiveCamera)
+      shade.outdoors = true
       daylight.resume()
       rig.snap()
       saveRide()
     }
     const doors = useUi.subscribe((s, was) => {
+      // However the settings were closed, they open on their first page.
+      if (!s.menu && s.controls) s.set({ controls: false })
       if (s.photo !== was.photo) {
         if (s.photo) photo.enter(camera as THREE.PerspectiveCamera, origin.x, origin.z, ride.bike)
         else {
@@ -223,7 +275,7 @@ function Ride() {
     addEventListener('pagehide', save)
     if (import.meta.env.DEV) {
       Object.assign(window, {
-        __ride: { ...ride, tiles, road, scatter, verge, river, falls, walls, tea, train, life, rig, photo, daylight, lamps, falling, stand, garage, shop: useGarage, saveRide, loop, audio, origin, perf, ui: useUi, gl, scene, camera, atmos, THREE,
+        __ride: { ...ride, tiles, road, scatter, crags, verge, river, falls, walls, tea, train, life, rig, photo, daylight, lamps, falling, stand, garage, shop: useGarage, saveRide, loop, audio, origin, perf, ui: useUi, gl, scene, camera, atmos, THREE,
           warp(s: number, v = 14) {
             ride.world.ensure(s + LOOKAHEAD, 0)
             tiles.extendRoad(s + LOOKAHEAD, 0)
@@ -244,11 +296,13 @@ function Ride() {
       audio.dispose()
       scene.remove(root)
       daylight.dispose()
+      shade.dispose()
       falling.dispose()
       lamps.dispose()
       tiles.dispose()
       road.dispose()
       scatter.dispose()
+      crags.dispose()
       verge.dispose()
       river.dispose()
       for (const p of [falls, walls, tea, train, life, photo, eyes, splash, marks]) p.dispose()
@@ -257,18 +311,25 @@ function Ride() {
     }
   }, [parts, scene, gl, camera])
 
+  /** Frames drawn since the shaders were ready. Below 0 they are not, and nothing is drawn: one early frame would freeze the page until all of them are done. */
+  const curtain = useRef(-2)
+
   useEffect(() => {
-    const { sun, tiles, road, scatter, verge, tea, falling, lamps } = parts
+    const { sun, shade, tiles, road, scatter, crags, verge, tea, falling, lamps, life } = parts
     falling.density = tier.drops
     lamps.pools = tier.shadow > 0
+    life.painted = tier.shadow === 0
+    life.fine = { ultra: 1.2, high: 1, medium: 0.75, low: 0.45 }[quality]
     sun.castShadow = tier.shadow > 0
+    shade.tier = tier.shadow > 1500 ? 3 : tier.shadow > 0 ? 2 : 0
     tiles.scatterRadius = tier.trees
     scatter.nearDist = tier.near
     verge.reach = tier.verge
     tea.reach = tier.tea
     road.stones = quality !== 'low'
-    tiles.coarse = quality === 'low' ? 0.66 : 1
-    road.thrift = quality === 'low' ? 0.55 : 1
+    crags.ahead = quality === 'low' ? 260 : 720
+    tiles.coarse = quality === 'low' ? 0.66 : quality === 'medium' ? 0.82 : 1
+    road.thrift = quality === 'low' ? 0.55 : quality === 'medium' ? 0.8 : 1
     detail.uDetail.value = quality === 'low' ? 0 : 1
     // Medium smooths edges after the fact, so leaves need hard ones.
     scatter.smooth = verge.smooth = road.smooth = tea.smooth = quality !== 'medium'
@@ -282,9 +343,17 @@ function Ride() {
       c.near = 1
       c.far = 420
       c.updateProjectionMatrix()
-      sun.shadow.bias = -0.0004
-      sun.shadow.normalBias = tier.shadow > 1500 ? 0.035 : 0.07
+      // A bias any larger parts everything from its own shadow.
+      sun.shadow.bias = -0.0001
+      sun.shadow.normalBias = tier.shadow > 1500 ? 0.05 : 0.09
       sun.shadow.radius = 1.1
+    }
+    // Another quality means other shaders. Drawing with them at once would freeze the ride for as long as the driver needs,
+    // so the loading screen comes back while they are prepared.
+    if (curtain.current > 1) {
+      curtain.current = -2
+      scatter.rehearsing = life.rehearsing = true
+      useUi.getState().set({ loading: true })
     }
   }, [parts, tier, quality])
 
@@ -305,11 +374,11 @@ function Ride() {
   const fetchRegion = (r: Region) => {
     const { scatter, tea, train } = parts
     loadRegion(r, quality === 'low').then(() => {
-      const fresh = scatter.adopt(assets.world)
+      const fresh = scatter.adopt(assets.world, true)
       tea.adopt(assets.world)
       train.adopt(assets.world)
-      if (!fresh || quality === 'low') return
-      void readyShaders()
+      // Drawn any sooner, they would freeze the ride until the graphics driver is done with them.
+      if (fresh) void readyShaders().finally(() => scatter.release())
     }, (e: unknown) => {
       console.error(e)
       // Ride on, and ask again in a while.
@@ -317,13 +386,10 @@ function Ride() {
     })
   }
 
-  /** Frames drawn since the shaders were ready. Below 0 they are not, and nothing is drawn: one early frame would freeze the page until all of them are done. */
-  const curtain = useRef(-2)
-
   useFrame((state, raw) => {
     // Models may arrive between the first frame and the effect that wires up controls.
     if (!loop.input) return
-    const { world, tiles, road, scatter, verge, river, falls, walls, tea, train, life, splash, marks, stand, garage, sun, rig, photo, eyes, audio, daylight, falling, lamps } = parts
+    const { world, tiles, road, scatter, crags, verge, river, falls, walls, tea, train, life, splash, marks, stand, garage, sun, shade, rig, photo, eyes, audio, daylight, falling, lamps } = parts
     const { climate } = ride
     const ui = useUi.getState()
     const b = ride.bike
@@ -333,6 +399,7 @@ function Ride() {
     perf.ms += (raw * 1000 - perf.ms) * 0.05
     perf.fps = 1000 / perf.ms
 
+    banks.on = !garage.inside
     if (garage.inside) {
       loop.input.poll()
       loop.fade -= loop.fade * damp(4, dt)
@@ -344,8 +411,11 @@ function Ride() {
     const paused = ui.menu || ui.garage || ui.places || ui.photo || ui.passport
 
     // ---- controls: any riding input takes over from auto-ride
+    const engine = handsOn(ui.riding, b.spec, ui.device)
+    loop.input.byHand = !!engine
+    loop.input.away = !!b.box && b.box.gear > 0 && Math.abs(b.v) < 2.5
     const c = loop.input.poll()
-    const wants = Math.abs(c.steer) > 0.2 || c.throttle > 0.2 || c.brake > 0.2 || (c.rear ?? 0) > 0.2
+    const wants = Math.abs(c.steer) > 0.2 || (c.clutch ?? 0) > 0.2 || c.throttle > 0.2 || c.brake > 0.2 || (c.rear ?? 0) > 0.2
     if (wants && !paused && !ui.loading) {
       loop.stop = null
       if (ui.title || ui.auto || ui.rest) ui.set({ title: false, auto: false, rest: null })
@@ -358,8 +428,15 @@ function Ride() {
     if (!ui.loading && !paused) {
       train.update(dt, t, b, origin.x, origin.z, life.traffic.cars)
       // Works out what is ahead and how fast it is safe to go; the bike itself does the slowing down.
-      life.think(dt, b, horn, guided && !ui.rest, (at, dir) => train.limit(at, dir, at.half - 1, 1.2 + Math.min(0.8, at.wide)))
-      b.manual = ui.gearbox === 'manual'
+      if (school) {
+        b.clear = Infinity
+        b.line = LANE
+      } else life.think(dt, b, horn, guided && !ui.rest, (at, dir) => train.limit(at, dir, at.half - 1, 1.2 + Math.min(0.8, at.wide)))
+      b.manual = ui.riding !== 'easy'
+      // Auto-ride and a rest at a stall leave the clutch to the bike. The rider gets it back on whatever is happening.
+      b.handOver(ui.auto || loop.stop || ui.rest ? null : engine)
+      b.aids = { stall: ui.antiStall, blip: ui.autoBlip, hill: ui.hillHold }
+      if (school) teach(dt, b)
       b.slick = Math.max(climate.wet * 0.75, climate.lying)
       b.starved = ride.fuel <= 0
       if (ui.rest) {
@@ -376,25 +453,37 @@ function Ride() {
       const from = b.distance
       b.update(dt, c, world, guided && !ui.rest, ui.assist)
       life.settle(b)
-      keepBook(b, (b.distance - from) / 1000, world, life, climate.night, guided)
+      if (!school) keepBook(b, (b.distance - from) / 1000, world, life, climate.night, guided)
     }
-    loop.next = paused || ui.rest || stop ? null : nextStop(world, b)
+    loop.next = paused || ui.rest || stop || school ? null : nextStop(world, b)
     if (b.crashed > 0.75) {
       // Behind the fade: back in lane, already rolling.
       b.place(world, b.s, 6)
       rig.snap()
     }
-    loop.fade += ((b.crashed > 0 ? 1 : 0) - loop.fade) * damp(b.crashed > 0 ? 7 : 3.5, dt)
+    const dark = b.crashed > 0 || !!school?.wish
+    loop.fade += ((dark ? 1 : 0) - loop.fade) * damp(dark ? 7 : 3.5, dt)
+    if (school?.wish && loop.fade > 0.97) {
+      const at = spot(school.wish, b.s)
+      if (!school.placed) {
+        world.ensure(at + LOOKAHEAD, b.s - KEEP_BEHIND)
+        tiles.extendRoad(at + LOOKAHEAD, b.s - KEEP_BEHIND)
+        b.place(world, at)
+        rig.snap()
+        school.placed = true
+        school.hold = school.wish === 'hill'
+      } else if (tiles.pendingNear === 0) school.arrived(b.s)
+    }
 
     // ---- time and weather
     climate.enter(world.journey.main(b.z).weather)
-    climate.update(dt, ui.weather, ui.flow && !ui.loading && !paused, ui.menu)
+    climate.update(dt, school ? 'clear' : ui.weather, !school && ui.flow && !ui.loading && !paused, ui.menu)
     daylight.update(climate, dt, { journey: world.journey, z: b.z }, ui.menu || ui.photo)
-    tiles.shadows = road.shadows = life.shadows = !daylight.faint
+    tiles.shadows = road.shadows = crags.shadows = life.shadows = !daylight.faint
     const lit = headlightOn(ui.headlight)
     // Once the light outside agrees with the rider's choice, go back to automatic.
     if (ui.headlight !== 'auto' && climate.dim === lit) ui.set({ headlight: 'auto' })
-    loop.lamp += ((lit ? 1 : 0) - loop.lamp) * damp(9, dt)
+    loop.lamp += ((c.beam && !paused ? 1.8 : lit ? 1 : 0) - loop.lamp) * damp(9, dt)
 
     // ---- keep the road, terrain and forest around the rider
     if (b.s + LOOKAHEAD - 200 > world.lastS) {
@@ -404,11 +493,13 @@ function Ride() {
     if (Math.abs(b.x - origin.x) > 700 || Math.abs(b.z - origin.z) > 700) {
       origin.x = Math.round(b.x / 512) * 512
       origin.z = Math.round(b.z / 512) * 512
+      shade.spoil()
     }
     const ox = origin.x
     const oz = origin.z
     tiles.update(b.x, b.z, b.s, ox, oz)
     road.update(b.s, b.x, b.z, ox, oz)
+    crags.update(b.s, rig.x, rig.z, ox, oz)
     river.update(b.z, ox, oz)
     falls.update(b.x, b.z, ox, oz)
     walls.update(b.s, ox, oz)
@@ -418,23 +509,34 @@ function Ride() {
     const drag = Math.max(b.lock, b.spin)
     if (!paused) {
       const loosened = (1 - damped) * soft * (0.75 * smoothstep(3, 12, b.v) + drag)
-      splash.update(dt, t, { x: b.x - ox, y: b.y, z: b.z - oz }, nose, b.v, Math.max(world.wading(b.s), damped * 0.09 * smoothstep(5, 18, b.v)), loosened, (1 - damped) * (1 - soft) * drag * 0.7)
+      splash.update(dt, t, { x: b.x - ox, y: b.y, z: b.z - oz }, nose, b.v, Math.max(world.wading(b.s), damped * 0.4 * smoothstep(4, 16, b.v)), loosened, (1 - damped) * (1 - soft) * drag * 0.7)
       const reach = b.spec.wheelbase / 2
       marks.update(t, { x: b.x - Math.sin(nose) * reach, y: b.y - Math.tan(b.roadPitch) * reach, z: b.z - Math.cos(nose) * reach }, ox, oz, drag * (1 - soft) * (1 - 0.8 * damped) * (1 - climate.lying))
-      loop.input.rumble(b.rattle * 0.5 + b.hit * 0.35 + b.lock * 0.3, b.lug * 0.5 + b.spin * 0.35 + b.scrape * 0.4)
+      if (b.box) loop.input.feel(feel.update(dt, b))
+      else loop.input.rumble(b.rattle * 0.5 + b.hit * 0.35 + b.lock * 0.3, b.lug * 0.5 + b.spin * 0.35 + b.scrape * 0.4)
     }
     if (t > loop.askAt) {
       loop.askAt = t + 0.7
-      for (const r of world.journey.wanted(b.z, SIGHT)) if (!regionReady(r)) fetchRegion(r)
+      const near = world.journey.wanted(b.z, SIGHT)
+      for (const r of near) if (!regionReady(r)) fetchRegion(r)
+      rest(near)
     }
     if (ui.loading && curtain.current > 1 && tiles.pendingNear === 0 && road.loaded >= 3) {
       ui.set({ loading: false })
+      scatter.rehearsing = life.rehearsing = false
       performance.mark('ride-ready')
+      // Phones ride on the softer ones.
+      if (quality !== 'low') setTimeout(() => void sharpen(gl), 3000)
     }
+
+    // ---- indicators: the lamp and its relay
+    const flash = loop.signal && ((t - loop.signalAt) * 1.45) % 1 < 0.5 ? loop.signal : 0
+    if (loop.signal && flash !== loop.flash && !paused) audio.tick(flash !== 0)
+    loop.flash = flash
 
     // ---- bike and camera
     model.root.position.set(b.x - ox, b.y, b.z - oz)
-    model.apply(b, t, loop.lamp, climate.night, Math.max(climate.mist, climate.rain * 0.7, climate.snow * 0.8))
+    model.apply(b, t, loop.lamp, climate.night, Math.max(climate.mist, climate.rain * 0.7, climate.snow * 0.8), loop.flash)
     lookBehind(dt, b, world, life.traffic.cars, climate.night)
     model.rider.show(ui.camera !== 'handlebar' || ui.photo || ui.rest ? 'all' : 'eyes')
     if (ui.photo) {
@@ -454,16 +556,22 @@ function Ride() {
     } else {
       const { look } = loop.input
       eyes.update(dt, look.x, look.y, look.behind && !paused)
+      rig.tipped = model.rider.down * REST
       rig.update(dt, cam, b, world, ui.camera, ox, oz, t, ui.rest ? loop.place : null, eyes)
     }
     life.draw(b, ox, oz, climate.night, climate.dim, rig.x, rig.z)
-    tiles.cull(cam, sun.shadow.getFrustum(), ox, oz)
+    const broad = shade.update(loop.focus.set(b.x - ox, b.y, b.z - oz), cam.position, loop.upv.set(Math.sin(rig.yaw), 0, Math.cos(rig.yaw)), daylight.dir)
+    tiles.cull(cam, (broad ? shade.far : sun).shadow.getFrustum(), ox, oz)
     scatter.update(rig.x, rig.z, rig.yaw, ox, oz, Math.min(1.5, Math.max(1, 0.577 / Math.tan((cam.fov * Math.PI) / 360))))
     verge.update(b.s, rig.x, rig.z, rig.yaw, ox, oz)
     tea.update(rig.x, rig.z, rig.yaw, ox, oz)
     const vx = Math.sin(b.yaw) * b.v
     const vz = Math.cos(b.yaw) * b.v
     cam.getWorldDirection(loop.look)
+    adapt(dt, world, rig, loop.look, !daylight.faint, 1 - climate.cover * 0.8)
+    drip(paused ? 0 : dt, climate.rain, b.v, ui.camera === 'handlebar' && !ui.photo && !ui.rest)
+    // Without the picture effects the renderer does the tone mapping itself.
+    gl.toneMappingExposure = exposure.value
     model.headlight.getWorldPosition(loop.lampAt)
     loop.lampDir.set(Math.sin(b.yaw), -0.06, Math.cos(b.yaw)).normalize()
     falling.update(dt, climate, rig, loop.look, vx, vz, loop.lampAt, loop.lampDir, loop.lamp * climate.night)
@@ -486,6 +594,7 @@ function Ride() {
 
     atmos.uTime.value = t
     atmos.uOrigin.value.set(((ox % 4096) + 4096) % 4096, ((oz % 4096) + 4096) % 4096)
+    follow(world, b.z, ox, oz)
     atmos.uValleyY.value += (world.floor(b.z) - atmos.uValleyY.value) * (t < 1 ? 1 : damp(0.5, dt))
     audio.update(dt, b, horn, listen(world, b, climate, train.sound, life.sound, loop.rung), { volume: ui.muted || ui.loading ? 0 : ui.volume, music: ui.music, duck: paused ? 0.3 : 1, engine: 1 })
 
@@ -503,6 +612,25 @@ function Ride() {
     } else if (curtain.current >= 0) curtain.current++
   })
   return null
+}
+
+/** What the controller is made to feel in Manual mode. */
+const feel = new Feel()
+
+/** Shows the teacher what the bike is doing. */
+function teach(dt: number, b: Bike) {
+  const { box } = b
+  if (!box || !school) return
+  if (school.cold) {
+    school.cold = false
+    box.kill()
+  }
+  // Someone sitting on a hill for the first time should not have to begin by rolling off it.
+  if (school.hold) b.held = true
+  school.update(dt, {
+    on: box.on, cranking: box.cranking > 0, gear: box.gear, lever: box.lever, grip: engagement(box.spec.clutch, box.lever), throttle: b.throttle, front: b.braking, rear: b.rear,
+    s: b.s, v: b.v, rpm: box.rpm, redline: box.spec.redline, lug: box.lug, hop: b.hop, stalls: box.stalls, kicks: box.kicks, said: box.said, way: box.way,
+  })
 }
 
 const today = () => new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -648,7 +776,7 @@ export function Scene() {
       shadows="percentage"
       dpr={1}
       // Opaque, because leaf edges leave partial alpha behind and the page would show through.
-      gl={{ alpha: false, antialias: quality === 'low', powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping }}
+      gl={{ alpha: false, antialias: quality === 'low', powerPreference: 'high-performance', toneMapping: THREE.AgXToneMapping }}
       camera={{ near: 0.15, far: 9000, fov: 60 }}
     >
       <Meter />
@@ -661,7 +789,7 @@ export function Scene() {
       <Watch />
       {quality !== 'low' && (
         <Suspense fallback={null}>
-          <Effects high={quality === 'high'} />
+          <Effects tier={quality} />
         </Suspense>
       )}
       <Shutter quality={quality} />

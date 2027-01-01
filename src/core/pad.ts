@@ -25,9 +25,9 @@ export function stick(x: number, y: number, curve = 1): [number, number] {
   return [x * k, y * k]
 }
 /** Steering looks only at how far the stick is pushed sideways, so that pushing it up as well changes nothing. */
-export function steerOf(x: number) {
+export function steerOf(x: number, dead = DEAD, curve = 1.35) {
   const m = Math.abs(x)
-  return m < DEAD ? 0 : -Math.sign(x) * Math.min(1, (m - DEAD) / (0.95 - DEAD)) ** 1.35
+  return m < dead ? 0 : -Math.sign(x) * Math.min(1, (m - dead) / (0.95 - dead)) ** curve
 }
 
 const touched = (p: Gamepad) => p.buttons.some((b) => b.pressed || b.value > 0.15) || p.axes.slice(0, 4).some((a) => Math.abs(a) > 0.3)

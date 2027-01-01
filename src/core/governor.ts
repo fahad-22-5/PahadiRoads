@@ -5,7 +5,7 @@ const SLOW = 51
 const GOOD = 57
 const NOTCH = 0.86
 /** No softer than this: on the lowest tier it may go a little further. */
-const FLOOR = { high: 0.7, medium: 0.7, low: 0.58 }
+const FLOOR = { ultra: 0.7, high: 0.7, medium: 0.7, low: 0.58 }
 
 /**
  * Keeps the ride smooth, asked once a second. A softer picture is the first thing to go, because nobody notices it

@@ -8,11 +8,14 @@ export type Kin = 'yak' | 'dog' | 'goat' | 'sheep' | 'man' | 'shepherd' | 'picke
 
 /** Half length, half width, walking and hurrying speed, height of the hip. */
 const BODY: Record<Kin, [half: number, wide: number, walk: number, run: number, hip: number]> = {
-  yak: [1.05, 0.5, 0.7, 2.6, 0.72], dog: [0.35, 0.2, 1.1, 4.4, 0.36],
-  goat: [0.5, 0.25, 0.9, 3.6, 0.4], sheep: [0.5, 0.28, 0.85, 3.4, 0.4], man: [0.3, 0.32, 1.1, 2.4, 0.88], shepherd: [0.3, 0.34, 0.9, 2.2, 0.86],
+  yak: [1.05, 0.5, 0.7, 2.6, 0.9], dog: [0.35, 0.2, 1.1, 4.4, 0.36],
+  goat: [0.5, 0.25, 0.9, 3.6, 0.43], sheep: [0.5, 0.28, 0.85, 3.4, 0.43], man: [0.3, 0.32, 1.1, 2.4, 0.88], shepherd: [0.3, 0.34, 0.9, 2.2, 0.86],
   picker: [0.35, 0.32, 0.5, 1.8, 0.8], monk: [0.3, 0.32, 1, 2.2, 0.86], child: [0.25, 0.25, 1.1, 2.8, 0.6], chaiwala: [0.3, 0.3, 0, 0, 0.86],
 }
 const FOLK = new Set<Kin>(['man', 'shepherd', 'picker', 'monk', 'child', 'chaiwala'])
+
+/** How far the legs swing either way, in radians. */
+export const swing = (c: { kin: Kin; gait: number }) => (FOLK.has(c.kin) ? 0.36 : 0.38) * Math.min(1.25, c.gait) * (c.gait > 0.02 ? 1 : 0)
 
 const COATS: Partial<Record<Kin, number[]>> = {
   yak: [0x1f1a18, 0x2c221d, 0x4a3a30],
@@ -282,7 +285,8 @@ export class Herd {
     const [half, wide] = BODY[c.kin]
     c.half = half + (wide - half) * turn
     c.wide = wide + (half - wide) * turn
-    c.step += pace * dt * (1.45 / Math.max(0.3, hip))
+    // Feet stay where they are put: the faster the ground goes by, the quicker the step.
+    c.step += (pace * dt) / (hip * Math.max(0.2, swing(c)))
     c.gait += (clamp(pace / Math.max(0.5, walk || 1), 0, 1.6) - c.gait) * damp(7, dt)
     const idle = pace < 0.12 && !FOLK.has(c.kin) && c.kin !== 'dog' && !coming
     c.graze += ((idle ? 0.55 + 0.45 * Math.sin(c.step * 3) : 0) - c.graze) * damp(1.2, dt)

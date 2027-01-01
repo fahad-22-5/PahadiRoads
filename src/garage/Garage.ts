@@ -6,6 +6,7 @@ import { Bike } from '../bike/physics.ts'
 import type { BikeSpec } from '../bike/spec.ts'
 import { bikeMaterial, loadKit } from '../render/assets.ts'
 import { atmos } from '../render/atmosphere.ts'
+import { visor } from '../render/visor.ts'
 import { clamp, damp, lerp } from '../world/noise.ts'
 
 const FOV = 32
@@ -170,7 +171,7 @@ export class Garage {
     fill.color.setRGB(1, 0.93, 0.82)
     fill.groundColor.setRGB(0.42, 0.3, 0.22)
     fill.intensity = 1.55
-    for (const u of [atmos.uHaze, atmos.uMist, atmos.uPool, atmos.uRain, atmos.uSnow, atmos.uWet]) u.value = 0
+    for (const u of [atmos.uHaze, atmos.uMist, atmos.uPool, atmos.uRain, atmos.uSnow, atmos.uWet, atmos.uNight, visor.uDrops]) u.value = 0
     this.finish.lamp.set(2.9, 1.6, 0.57)
     atmos.uTime.value = t
 

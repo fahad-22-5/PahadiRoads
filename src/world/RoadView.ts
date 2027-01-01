@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { masonryMaterial, parapetGeometry, wallGeometry } from '../render/masonry.ts'
 import { propMaterial, type Kit } from '../render/assets.ts'
 import { leafMaterial, leafShadow } from '../render/foliage.ts'
 import { HALF_W, TEX_LEN, roadMaterial } from '../render/road.ts'
@@ -38,6 +39,8 @@ const PROPS = [
   ['hairpin', 24, 520, false],
   ['breaker', 16, 420, false],
 ] as const
+/** Fewest neighbours a length of dry-stone wall must have. */
+const RUN = 3
 const [PARAPET, BOULDER, SHRUB, MILESTONE, STONE, FENCE, WALL, SIGN, HAIRPIN, BREAKER] = PROPS.map((_, i) => i)
 
 /** Road surface and everything that stands at its edge, recycled chunk by chunk. */
@@ -56,6 +59,8 @@ export class RoadView {
   private material: THREE.MeshStandardMaterial
   private props: THREE.InstancedMesh[]
   private propMat = propMaterial()
+  private kerb = masonryMaterial(false)
+  private stone = masonryMaterial(true)
   private leaf = leafMaterial()
   private leafDepth = leafShadow()
   private boards: Boards
@@ -77,8 +82,12 @@ export class RoadView {
     this.material = roadMaterial(aniso)
     this.props = PROPS.map(([name, cap, , shadow], k) => {
       if (!kit.geo[name]) throw new Error(`Region models are missing "${name}"`)
-      const m = new THREE.InstancedMesh(kit.geo[name], k === SHRUB ? this.leaf : this.propMat, cap)
-      if (k === SHRUB) m.customDepthMaterial = this.leafDepth
+      const m = new THREE.InstancedMesh(k === PARAPET ? parapetGeometry(small) : k === WALL ? wallGeometry(small) : kit.geo[name], k === SHRUB ? this.leaf : k === PARAPET ? this.kerb : k === WALL ? this.stone : this.propMat, cap)
+      if (k === SHRUB) {
+        m.customDepthMaterial = this.leafDepth
+        // It has one level of detail only, which 9 says to the shader.
+        kit.geo[name].setAttribute('skin', new THREE.BufferAttribute(new Float32Array(kit.geo[name].attributes.position.count * 2).fill(9), 2))
+      }
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       m.frustumCulled = false
       m.castShadow = shadow
@@ -180,21 +189,44 @@ export class RoadView {
       }
     }
     // The uphill edge: dry-stone revetment under cuts, orchard fences down by the river.
-    for (let s = s0; s < s0 + CHUNK; s += 4) {
+    const edge = (s: number, side: number): { wall: boolean; fence: boolean } | null => {
       w.at(s + 2, p)
       const lx = Math.cos(p.th)
       const lz = -Math.sin(p.th)
       const low = p.y - w.floor(p.z) < 34
       const run = noise2(s / 70, 8.5, w.seed + 81)
-      for (const side of [-1, 1]) {
-        const d = side * 8.3
-        const x = p.x + lx * d
-        const z = p.z + lz * d
-        const rise = w.height(p.x + lx * side * 12.5, p.z + lz * side * 12.5) - p.y
-        if (w.lastPad < 8 || w.lastPath < 5 || w.lastDist < 9 || w.drifts(p.z) > 0.04) continue
+      const rise = w.height(p.x + lx * side * 12.5, p.z + lz * side * 12.5) - p.y
+      if (w.lastPad < 8 || w.lastPath < 5 || w.lastDist < 9 || w.drifts(p.z) > 0.04) return null
+      // It holds a bank up, so there must be a bank behind it and none in front.
+      let clear = rise > 1.6 && rise < 4.6 && w.height(p.x + lx * side * 9.6, p.z + lz * side * 9.6) > p.y + 0.5
+      // Looked at along the whole face, or the bank swallows some lengths and leaves others poking out.
+      for (let k = -1; clear && k <= 1; k++) {
+        w.at(s + 2 + k * 2, p)
+        clear = w.height(p.x + Math.cos(p.th) * side * 7.2, p.z - Math.sin(p.th) * side * 7.2) < p.y + 0.35
+      }
+      const wall = clear && run > (low ? -0.1 : 0.12)
+      return { wall, fence: low && rise > -1.4 && run > -0.45 && w.journey.either(p.z, 0.5).id === 'kasol' }
+    }
+    for (const side of [-1, 1]) {
+      const kept: ReturnType<typeof edge>[] = []
+      for (let s = s0 - RUN * 4; s < s0 + CHUNK + RUN * 4; s += 4) kept.push(edge(s, side))
+      for (let i = RUN; i < kept.length - RUN; i++) {
+        const here = kept[i]
+        if (!here) continue
+        const s = s0 + (i - RUN) * 4
+        w.at(s + 2, p)
+        // Walls stand at the very toe of the bank: ground is drawn in cells too coarse to follow a face cut into it.
+        const off = side * (here.wall ? 7.35 : 8.3)
+        const x = p.x + Math.cos(p.th) * off
+        const z = p.z - Math.sin(p.th) * off
         const slope = Math.atan(p.grade)
-        if (rise > 1.6 && rise < 4.6 && run > (low ? -0.1 : 0.12)) put(WALL, x, p.y + 0.3, z, p.th - Math.PI / 2, 1, 0, slope)
-        else if (low && rise > -1.4 && run > -0.45 && w.journey.either(p.z, 0.5).id === 'kasol') put(FENCE, x, w.height(x, z) - 0.05, z, p.th - Math.PI / 2, 1, 0, slope)
+        if (here.wall) {
+          // A length or two alone is only a lump sticking out of the bank.
+          let run = 1
+          for (let k = 1; k <= RUN && kept[i - k]?.wall; k++) run++
+          for (let k = 1; k <= RUN && kept[i + k]?.wall; k++) run++
+          if (run > RUN) put(WALL, x, p.y + 0.3, z, p.th - Math.PI / 2, 1, 0, slope)
+        } else if (here.fence) put(FENCE, x, w.height(x, z) - 0.05, z, p.th - Math.PI / 2, 1, 0, slope)
       }
     }
     for (let i = 0; i < 170; i++) {
@@ -222,7 +254,7 @@ export class RoadView {
         if (steep < 1.1) put(STONE, x, y - 0.03, z, yaw, 0.25 + size * size * 0.8)
       } else if (kind < 0.7) {
         if (Math.abs(d) > 10 && steep < 1.1) put(BOULDER, x, y - 0.06, z, yaw, 0.25 + size * size * 1.3)
-      } else if (Math.abs(d) > 9.6 && steep < 1.1) put(SHRUB, x, y - 0.12, z, yaw, 0.7 + size * 1.0)
+      } else if (Math.abs(d) > 9.6 && steep < 1.1 && w.journey.either(z, size).id === 'kasol') put(SHRUB, x, y - 0.12, z, yaw, 0.7 + size * 1.0)
     }
     const km = Math.ceil(s0 / 1000) * 1000
     if (km < s0 + CHUNK && km > 0) {
@@ -375,6 +407,9 @@ export class RoadView {
     for (const c of this.chunks.values()) c.mesh.geometry.dispose()
     for (const m of this.free) m.geometry.dispose()
     for (const m of this.props) m.dispose()
+    for (const k of [PARAPET, WALL]) this.props[k].geometry.dispose()
+    this.kerb.dispose()
+    this.stone.dispose()
     this.boards.dispose()
     this.propMat.dispose()
     this.leaf.dispose()

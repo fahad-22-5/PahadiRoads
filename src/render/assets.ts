@@ -3,10 +3,10 @@ import type { BikeId, Paint } from '../bike/spec.ts'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { download } from '../core/download.ts'
-import { hazy } from './atmosphere.ts'
+import { atmos, hazy } from './atmosphere.ts'
 import { detail } from './ground.ts'
-import type { Region } from '../world/regions.ts'
-import { SURF_GLSL, layer, loadSouthern, loadSurfaces, mean, surf } from './surfaces.ts'
+import { REGIONS, type Region } from '../world/regions.ts'
+import { SURF_GLSL, horizons, layer, loadHorizon, loadScrub, loadSouthern, loadSurfaces, mean, surf } from './surfaces.ts'
 
 /** Geometry by node name, plus where Blender put each node's origin. */
 export interface Kit {
@@ -27,13 +27,17 @@ function reader(): Promise<GLTFLoader> {
   return tools
 }
 
+/** Phones get the bikes and the rider with a third of the triangles. Decided by the first ride. */
+let light = false
+const HEAVY = new Set(['classic350', 'himalayan450', 'jawa42', 'speed400', 'cb350', 'rider'])
+
 /** Fetch a model file once. Regions and bikes load only when something asks for them. */
 export function loadKit(file: string): Promise<Kit> {
   let p = files.get(file)
   if (!p) {
     const url = `${import.meta.env.BASE_URL}models/${file}.glb`
     const data = download(url).then((r) => r.arrayBuffer())
-    p = Promise.all([reader(), data]).then(([l, d]) => l.parseAsync(d, '')).then((g) => {
+    p = Promise.all([reader(), data]).then(([l, d]) => l.parseAsync(d, '')).then(async (g) => {
       const kit: Kit = { geo: {}, origin: {} }
       g.scene.updateMatrixWorld(true)
       g.scene.traverse((o) => {
@@ -44,6 +48,7 @@ export function loadKit(file: string): Promise<Kit> {
         kit.origin[o.name] = o.getWorldPosition(new THREE.Vector3())
         for (const m of [o.material].flat()) m.dispose()
       })
+      if (light && HEAVY.has(file)) await (await import('./lighten.ts')).lighten(Object.values(kit.geo), 0.34, 0.012)
       return kit
     })
     // A dropped connection should not poison the cache for the rest of the visit.
@@ -69,14 +74,16 @@ const adopt = (kits: Kit[]) => {
   }
 }
 
+/** Files that only some regions use. */
+const SOUTH = ['south_trees', 'south_props', 'oak', 'gum', 'gum2']
+const BY_REGION = new Set(Object.values(REGIONS).flatMap((r) => [...r.kits, ...SOUTH]))
 const settled = new Set<string>()
 const asked = new Map<string, Promise<void>>()
 /** Fetches a region's own buildings and plants, once. */
 export function loadRegion(r: Region, small: boolean): Promise<void> {
   let p = asked.get(r.id)
   if (!p) {
-    const files = [...r.kits, ...(r.south ? ['south_trees', 'south_props'] : [])]
-    p = Promise.all([Promise.all(files.map(loadKit)).then(adopt), r.south ? loadSouthern(small) : null]).then(() => void settled.add(r.id))
+    p = Promise.all([Promise.all(kitsOf(r).map(loadKit)).then(adopt), loadHorizon(r.id, small), r.south ? loadScrub(small) : null, r.south ? loadSouthern(small) : null]).then(() => void settled.add(r.id))
     p.catch(() => asked.delete(r.id))
     asked.set(r.id, p)
   }
@@ -84,11 +91,39 @@ export function loadRegion(r: Region, small: boolean): Promise<void> {
 }
 export const regionReady = (r: Region) => settled.has(r.id)
 
+const kitsOf = (r: Region) => [...r.kits, ...(r.south ? SOUTH : [])]
+const resting = new Set<string>()
+/**
+ * Takes what only the regions left behind need off the graphics card. It stays in memory, so it is back at once if the
+ * road ever returns there: three.js puts anything on the card again that it is asked to draw.
+ */
+export function rest(wanted: Region[]) {
+  const needed = new Set(wanted.flatMap(kitsOf))
+  for (const [id, pair] of horizons) {
+    if (wanted.some((r) => r.id === id)) resting.delete(id)
+    else if (!resting.has(id)) {
+      resting.add(id)
+      for (const t of pair) t.dispose()
+    }
+  }
+  for (const file of files.keys()) {
+    if (needed.has(file) || !BY_REGION.has(file)) {
+      resting.delete(file)
+      continue
+    }
+    if (resting.has(file)) continue
+    resting.add(file)
+    void files.get(file)!.then((k) => Object.values(k.geo).forEach((g) => g.dispose()))
+    if (file === 'south_trees') for (const t of [surf.uLeaf2, surf.uTree2, surf.uTree2N, surf.uBough2C, surf.uFar2C, surf.uFar2N]) t.value?.dispose()
+  }
+}
+
 let all: Promise<Assets> | null = null
 /** One stable promise, so React's use() sees the same object on every render. Only the bike being ridden and the regions in sight are fetched. */
 export function loadRide(bike: BikeId, regions: Region[], small: boolean): Promise<Assets> {
+  light ||= small && !all
   all ??= Promise.all([
-    loadKit(bike), loadKit('rider'), Promise.all(['kasol_trees', 'kasol_buildings', 'kasol_props', 'wayside', 'traffic', 'life'].map(loadKit)).then(adopt),
+    loadKit(bike), loadKit('rider'), Promise.all(['kasol_trees', 'kasol_buildings', 'kasol_props', 'wayside', 'traffic', 'life', 'people', 'rocks', 'fir', 'fir2', 'pine'].map(loadKit)).then(adopt),
     loadSurfaces(small), ...regions.map((r) => loadRegion(r, small)),
   ]).then(([bike, rider]) => ({ bike, rider, world }))
   return all
@@ -131,8 +166,35 @@ export const behind = {
   uTailHue: { value: new THREE.Vector4(1, 1, 1, 0) },
   /** Where the lit clock is, and how much of its light reaches the hands. */
   uClock: { value: new THREE.Vector4() },
+  /** Height of the ground under the wheels. */
+  uFoot: { value: 0 },
 }
-const BEHIND_GLSL = `uniform vec4 uWay; uniform vec4 uHead; uniform vec2 uBanks; uniform vec4 uTail; uniform vec4 uTailHue; uniform vec4 uClock;
+const BEHIND_GLSL = `uniform vec4 uWay; uniform vec4 uHead; uniform vec2 uBanks; uniform vec4 uTail; uniform vec4 uTailHue; uniform vec4 uClock; uniform float uFoot;
+  /**
+   * What polished things see along a ray: road, verge, the slope on either side, forest, sky. Worked out, not drawn,
+   * so it is sharp where the picture in the environment map would be a blur. sunlit is how much light falls on the ground.
+   */
+  vec3 around(vec3 r, float rough, vec3 sunlit){
+    vec2 h = vec2(dot(r.xz, vec2(uHead.y, -uHead.x)), dot(r.xz, uHead.xy));
+    float flatly = max(length(h), .001), e = r.y/flatly, across = h.x/flatly, soft = .035 + rough*1.1;
+    float bank = across > 0. ? uBanks.x : uBanks.y;
+    vec3 c = skyColor(vec3(r.x, max(r.y, .01), r.z));
+    float ragged = tn(vec2(atan(h.x, h.y)*3. + 20., 3.)) + .5*tn(vec2(atan(h.x, h.y)*8. + 90., 5.));
+    // Ridges far down the valley, then the wooded slope close by, its foot in shade.
+    c = mix(c, mix(hazeColor(r), sunlit*vec3(.030,.042,.036), .42), smoothstep(soft, -soft, e - .12 - .10*ragged));
+    float ridge = max(bank, 0.)*abs(across)*(1. + .25*ragged) + .03;
+    vec3 slope = sunlit*mix(vec3(.030,.040,.024), vec3(.115,.098,.078), smoothstep(.45, 1.25, ragged + .35*tn(vec2(e*6., across*4.))));
+    c = mix(c, slope, smoothstep(soft, -soft, e - ridge));
+    if (r.y < soft) {
+      float s = .55/max(-r.y, .02), off = abs(uWay.x + h.x*s);
+      vec3 g = mix(sunlit*vec3(.115,.108,.100), sunlit*vec3(.185,.160,.125), smoothstep(3.3, 4.2, off));
+      g = mix(g, sunlit*vec3(.42), smoothstep(.10 + rough, .05, abs(off - 3.3))*.6);
+      // The bike stands in its own shadow.
+      g *= mix(.34, 1., smoothstep(.35, 1.6, s));
+      c = mix(c, g, smoothstep(soft, -soft, r.y));
+    }
+    return c;
+  }
   /** The view back down the road along a ray: x to the left, y up, 1 back. All worked out, nothing drawn twice. */
   vec3 lookBack(vec2 r){
     vec3 light = uHorizon*1.15;
@@ -189,9 +251,22 @@ const CLOCKLIGHT = `
     float faces = .4 + .6*max(0., dot(inverseTransformDirection(normal, viewMatrix), toClock/sqrt(d2 + 1e-5)));
     totalEmissiveRadiance += diffuseColor.rgb*vec3(1., .80, .54)*uClock.w*faces*(1. - .88*metalnessFactor)/(1. + d2*16.);
   }`
+/** Swaps the blurred reflections for worked-out ones on anything polished. */
+const ROUND_ABOUT = `#include <lights_fragment_maps>
+  #if NUM_DIR_LIGHTS > 0
+  if (vKit.x < 7.5 && (material.roughness < .5 || painted > .5)) {
+    vec3 up = normalize(vec3(viewMatrix[1].x, viewMatrix[1].y, viewMatrix[1].z));
+    vec3 sunlit = (directionalLights[0].color*max(dot(directionalLights[0].direction, up), 0.) + skyColor(vec3(0., .5, .5))*2.2)*RECIPROCAL_PI;
+    vec3 seenR = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
+    radiance = mix(around(seenR, material.roughness, sunlit), radiance, smoothstep(.22, .5, material.roughness));
+    #ifdef USE_CLEARCOAT
+      if (painted > .5) clearcoatRadiance = around(inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix), material.clearcoatRoughness, sunlit);
+    #endif
+  }
+  #endif`
 const MIRROR = `
         vec3 seen = vec3(0.);
-        if (vKit.x > 7.5) {
+        if (vKit.x > 7.5 && vKit.x < 9.5) {
           vec2 at = vColor.rg*2. - 1.;
           float edge = length(at), side = vAt.x > 0. ? 1. : -1.;
           // The glass leans with the bike; the world in it does not. It bulges a little, so it shows more towards the rim.
@@ -208,14 +283,14 @@ const MIRROR = `
 
 /**
  * Reads the surface settings that blender/helpers.py packs into the UVs:
- * x = roughness (+2 flutters, +4 glows, +6 clock face, +8 mirror glass), y = metalness (+2 paint, +4 accent colour, +6 leather,
+ * x = roughness (+2 flutters, +4 glows, +6 clock face, +8 mirror glass, +10 indicator, left where x > 0), y = metalness (+2 paint, +4 accent colour, +6 leather,
  * +8 denim, +10 waxed canvas, +12 tyre). glTF flips y.
  */
 const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
   s.vertexShader = s.vertexShader
-    .replace('#include <common>', `#include <common>\nvarying vec2 vKit; uniform float uTime;${standard ? ' varying vec3 vAt; varying mat3 vTurn;' : ''}`)
+    .replace('#include <common>', `#include <common>\nvarying vec2 vKit; uniform float uTime;${standard ? ' varying vec3 vAt; varying vec3 vOut; varying mat3 vTurn;' : ''}`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
-      vKit = vec2(uv.x, 1. - uv.y);${standard ? ' vAt = position; vTurn = normalMatrix;\n#ifdef USE_SKINNING\nvTurn = normalMatrix*mat3(skinMatrix);\n#endif' : ''}
+      vKit = vec2(uv.x, 1. - uv.y);${standard ? ' vAt = position; vOut = normal; vTurn = normalMatrix;\n#ifdef USE_SKINNING\nvTurn = normalMatrix*mat3(skinMatrix);\n#endif' : ''}
       if (uv.x > 1.5 && uv.x < 3.5) {
         float ph = position.x*2.1 + position.y*1.7 + uTime*3.4;
         #ifdef USE_INSTANCING
@@ -224,13 +299,28 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         transformed += normal * (sin(ph)*.05 + sin(ph*2.3 + 1.)*.025)${standard ? '*.24' : ''};
       }`)
   s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', `#include <common>\nvarying vec2 vKit;${standard ? ' uniform vec3 uLamp;' : ''}`)
-    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${standard ? 'totalEmissiveRadiance += diffuseColor.rgb * step(3.5, vKit.x) * step(vKit.x, 5.5) * uLamp;\ntotalEmissiveRadiance += diffuseColor.rgb / (1. + dot(diffuseColor.rgb, vec3(.6))) * step(5.5, vKit.x) * step(vKit.x, 7.5) * uDial.x;' : PANES}${glass ? CLOCKLIGHT : ''}`)
+    .replace('#include <common>', `#include <common>\nvarying vec2 vKit;${standard ? ' uniform vec3 uLamp;' : ''}${glass ? ' uniform vec2 uSignal;' : ''}`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${standard ? 'totalEmissiveRadiance += diffuseColor.rgb * step(3.5, vKit.x) * step(vKit.x, 5.5) * uLamp;\ntotalEmissiveRadiance += diffuseColor.rgb / (1. + dot(diffuseColor.rgb, vec3(.6))) * step(5.5, vKit.x) * step(vKit.x, 7.5) * uDial.x;' : PANES}${glass ? '\nif (vKit.x > 9.5) totalEmissiveRadiance += diffuseColor.rgb * (vAt.x > 0. ? uSignal.x : uSignal.y);' : ''}${glass ? CLOCKLIGHT : ''}`)
   if (standard) {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform vec3 uPaint; uniform vec3 uAccent; uniform vec2 uFinish; uniform vec2 uDial; varying vec3 vAt; varying mat3 vTurn;
+        uniform vec3 uPaint; uniform vec3 uAccent; uniform vec2 uFinish; uniform vec2 uDial; varying vec3 vAt; varying vec3 vOut; varying mat3 vTurn;
         ${glass ? BEHIND_GLSL : ''}
+        ${SURF_GLSL}
+        // A scanned material laid on from whichever sides this point faces.
+        void wrap(float l, float per, vec3 n, out vec3 c, out vec3 bump){
+          vec3 w = abs(n); w *= w; w *= w; w /= w.x + w.y + w.z;
+          vec3 q = vAt*per, gx = dFdx(q), gy = dFdy(q);
+          c = vec3(0.); bump = vec3(0.);
+          for (int i = 0; i < 3; i++) {
+            float k = w[i];
+            if (k < .05) continue;
+            int a = i == 0 ? 2 : 0, b = i == 1 ? 2 : 1;
+            vec2 p = vec2(q[a], q[b]), dx = vec2(gx[a], gx[b]), dy = vec2(gy[a], gy[b]);
+            c += surfC(p, l, dx, dy)*k;
+            vec2 t = surfN(p, l, dx, dy).xy; bump[a] += t.x*k; bump[b] += t.y*k;
+          }
+        }
         // Folds in cloth: long creases that bunch and cross.
         float crease(vec3 p){
           float a = tn(vec2(p.y*17. + p.x*5., p.z*9. - p.x*8.) + 20.);
@@ -260,18 +350,28 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         if (cloth > .01) {
           float h = crease(vAt);
           const float E = .006;
-          folds = -vec3(crease(vAt + vec3(E,0.,0.)) - h, crease(vAt + vec3(0.,E,0.)) - h, crease(vAt + vec3(0.,0.,E)) - h)*mix(3.4, 1.7, jean)*cloth;
+          folds = -vec3(crease(vAt + vec3(E,0.,0.)) - h, crease(vAt + vec3(0.,E,0.)) - h, crease(vAt + vec3(0.,0.,E)) - h)*mix(1.5, 1.1, jean)*cloth;
           // Faded along the ridges, grubby in the creases, with the weave showing close by.
-          diffuseColor.rgb *= mix(1., mix(.62 + .62*h, .84 + .26*h, jean)*(.88 + .24*tn(vAt.xy*70. + vAt.z*50.)), cloth);
+          diffuseColor.rgb *= mix(1., mix(.80 + .30*h, .88 + .20*h, jean), cloth);
           vec2 thread = vec2(vAt.y + vAt.z*.4, vAt.x + vAt.z)*5200.;
           // Only as long as a pixel is finer than a thread, or it shimmers.
           fine *= 1. - smoothstep(.5, 1.7, max(fwidth(thread.x), fwidth(thread.y)));
-          float weave = sin(thread.x)*sin(thread.y);
+          float weave = 0.;
+          if (wax < .5) {
+            // The jacket is leather too, thinner and softer than the saddle's.
+            vec3 real, bump;
+            float l = jean > .5 ? ${layer('denim')} : ${layer('leather')};
+            wrap(l, jean > .5 ? 2.6 : 1.9, vOut, real, bump);
+            vec3 avg = jean > .5 ? ${mean('denim')} : ${mean('leather')};
+            vec3 how = clamp(real/avg, .25, 2.4);
+            diffuseColor.rgb *= mix(vec3(dot(how, vec3(.333))), how, .5);
+            folds += bump*mix(.85, .7, jean)*cloth;
+            // Worn shiny over the shoulders and elbows, dull in the folds.
+            if (jean < .5) grain = mix(.62, .44, smoothstep(.45, .8, tn(vAt.xy*7. + vAt.z*5.)*.6 + h*.4));
+          } else weave = sin(thread.x)*sin(thread.y);
           // Denim: steep twill with pale thread in it, washed out where it is stretched.
           if (jean > .5) {
-            weave = sin((thread.x + thread.y*.55)*.9)*.7 + (tn(thread*vec2(.02, .16)) - .5)*1.6;
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17,.215,.29), smoothstep(.55, 1.15, h)*.16);
-            diffuseColor.rgb *= .84 + .32*tn(vAt.xy*160. + vAt.z*110.);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17,.215,.29), smoothstep(.55, 1.15, h)*.14);
           }
           // Waxed canvas: darker where the wax still sits, pale along every crease where it has cracked.
           if (wax > .5) {
@@ -287,11 +387,13 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         if (hide > .5 && WORN > .5) {
           // Leather: pebbled close to, creased where it bends, polished and paler where it rubs.
           vec2 u = vec2(vAt.x + vAt.z*.62, vAt.y - vAt.z*.55);
-          float pebble = tn(u*430.) + tn(u.yx*610. + 4.)*.6;
-          float line = 1. - abs(tn(u*vec2(46., 120.) + 3.)*2. - 1.);
+          vec3 real, bump;
+          wrap(${layer('leather')}, 3.2, vOut, real, bump);
+          vec3 how = clamp(real/${mean('leather')}, .25, 2.4);
+          diffuseColor.rgb *= mix(vec3(dot(how, vec3(.333))), how, .5);
+          folds += bump*1.1;
           float rub = tn(u*14. + 8.);
-          diffuseColor.rgb *= (.74 + .42*rub)*(1. - .30*smoothstep(.86, 1., line))*mix(1., .80 + .25*pebble, fine);
-          relief += (pebble*.00016 - smoothstep(.80, 1., line)*.00035)*fine;
+          diffuseColor.rgb *= (.82 + .34*rub);
           grain += .16*(rub < .5 ? .5 - rub : 0.) - .10*smoothstep(.55, .8, rub);
         }
         if (tyre > .5) {
@@ -306,27 +408,46 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
           // Road-scrubbed grey across the crown.
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.058,.054,.049), smoothstep(.06, .01, off)*.5);
         }
-        // Road dust lies on whatever faces up, and thickest low down.
+        float bare = (1. - painted)*(1. - accented)*(1. - hide)*(1. - jean)*(1. - wax)*(1. - tyre);
+        // Chrome, polished or brushed alloy, and castings, by how rough each was said to be.
+        float chrome = bare*step(.8, shiny)*(1. - smoothstep(.16, .24, grain)), sandy = bare*step(.4, shiny)*smoothstep(.36, .44, grain);
+        if (chrome > .5) diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(.333))), diffuseColor.rgb, .5)*.92;
+        if (sandy > .01) {
+          // Sand-cast: the skin is covered in fine pits.
+          float sand = tn(vAt.xy*900. + vAt.z*700.)*.6 + tn(vAt.zy*1700. + 9.)*.4;
+          relief += sand*.00022*sandy*fine; diffuseColor.rgb *= mix(1., .82 + .36*sand, sandy*fine); grain += .06*sandy;
+        }
+        // Dirt is thrown up from the road: a film of dust that thickens towards the ground, mud in spots, and more where it can lie.
         float speck = tn(vAt.xz*38. + vAt.y*21.)*.6 + tn(vAt.zy*90. + 5.)*.4;
-        float dust = smoothstep(.45, 1., speck)*(.05 + .12*smoothstep(-.1, .9, vUpN))*(1. - max(cloth, hide)*.6)*(1. - step(5.5, vKit.x))*WORN;
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.24,.19,.14), dust);`)
+        float low = WORN > .5 ? 1. - smoothstep(.12, .72, ${glass ? 'vHazeP.y - uFoot' : 'vAt.y'}) : 0.;
+        // Spots of every size, few of them large, their edges dried to nothing.
+        float spots = tn(vAt.zy*97. + vAt.x*41.)*.38 + tn(vAt.zy*231. + vAt.x*117.)*.36 + tn(vAt.zy*560. + vAt.x*270.)*.26;
+        float splash = smoothstep(.60, .84, spots + low*.10 + tn(vAt.zy*9. + vAt.x*6.)*.16 - .08)*low;
+        float streaks = tn(vec2(vAt.z*17. + vAt.x*11., vAt.y*6.));
+        float dust = ((.03 + .12*smoothstep(.2, .95, vUpN))*smoothstep(.25, .9, speck) + low*low*(.10 + .16*streaks)*(1. - .5*uWet) + splash*.42)*(1. - max(cloth, hide)*.45)*(1. - chrome*.75)*(1. - tyre*.45)*(1. - step(3.5, vKit.x))*WORN;
+        dust = clamp(dust, 0., .85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.205,.176,.140)*(1. - .55*uWet), dust);
+        // Rain soaks into cloth and leather and leaves both darker.
+        float soaked = uWet*WORN*max(cloth, max(hide, jean));
+        diffuseColor.rgb *= 1. - .42*soaked;`)
       .replace('float speck =', `${glass ? MIRROR : ''}
         float speck =`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(mix(grain, uFinish.x, painted) + (speck - .5)*.16*(1. - .6*step(.8, shiny)) + dust*.9, .04, 1.);')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(mix(grain, uFinish.x, painted) + (speck - .5)*.12*(1. - .85*chrome) - chrome*.08 + dust*(.8 - .5*uWet) - .13*soaked, .04, 1.);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(mod(vKit.y, 2.), uFinish.y, painted)*(1. - dust);')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize(normal + normalize(vTurn[0])*folds.x + normalize(vTurn[1])*folds.y + normalize(vTurn[2])*folds.z);
         if (relief != 0.) normal = emboss(normal, -vViewPosition, relief);`)
       // Lacquer over the paint only.
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= painted*(1. - dust*2.);')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= painted*max(0., 1. - dust*2.);')
+      .replace('#include <lights_fragment_maps>', glass ? ROUND_ABOUT : '#include <lights_fragment_maps>')
   }
 }
 
 /** Metal, rubber, leather and paint in one material. Repainting only changes three uniforms. Only `worn` things have cloth folds and road dust. */
 export function bikeMaterial(worn = true) {
-  const coat = { uPaint: { value: new THREE.Color(1, 1, 1) }, uAccent: { value: new THREE.Color(1, 1, 1) }, uFinish: { value: new THREE.Vector2(0.3, 0.1) }, uLamp: { value: new THREE.Vector3() }, uDial: { value: new THREE.Vector2() } }
+  const coat = { uPaint: { value: new THREE.Color(1, 1, 1) }, uAccent: { value: new THREE.Color(1, 1, 1) }, uFinish: { value: new THREE.Vector2(0.3, 0.1) }, uLamp: { value: new THREE.Vector3() }, uSignal: { value: new THREE.Vector2() }, uDial: { value: new THREE.Vector2() } }
   const make = () => hazy(new THREE.MeshPhysicalMaterial({ vertexColors: true, side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.06 }), worn ? 'kit-std' : 'kit-shed', (s) => {
-    Object.assign(s.uniforms, coat, behind)
+    Object.assign(s.uniforms, coat, behind, surf)
     kitPatch(true, worn)(s)
     s.fragmentShader = `#define WORN ${worn ? '1.' : '0.'}\n${s.fragmentShader}`
   })
@@ -338,6 +459,8 @@ export function bikeMaterial(worn = true) {
     lamp: coat.uLamp.value,
     /** How brightly the clock is lit, and how far the turning wheels blur their tread, 0-1. */
     dial: coat.uDial.value,
+    /** Light of the indicators, left and right. */
+    signal: coat.uSignal.value,
     spray(p: Paint) {
       coat.uPaint.value.setHex(p.paint)
       coat.uAccent.value.setHex(p.accent)
@@ -345,69 +468,164 @@ export function bikeMaterial(worn = true) {
     },
   }
 }
-/** Rows of the table that crowdMaterial reads, four numbers each: paint and headlamp; jacket and tail lamp; step, stride, hip height and how low the head hangs. */
+/** Rows of the table that crowdMaterial reads, four numbers each: paint and headlamp; jacket and tail lamp; step, stride, hip height and how low or how far round the head is. */
 export const CROWD_ROW = 3
 /**
- * Every vehicle, animal and passer-by, in one material and one draw. Legs swing below the hip in the vertex shader:
- * a hip height above zero is a four-legged animal, below zero a person. Without a stride, the step waves an arm.
+ * Bones, without a skeleton. uv1 names the limb a point belongs to and how much of the swing it takes (see blender/folk.py).
+ * how = step, stride in radians, hip height (above zero on four legs, below zero a person), head.
  */
+const LIMBS = /* glsl */ `
+  void bend(inout vec3 p, inout vec3 n, vec2 at, float a){
+    float c = cos(a), s = sin(a);
+    vec2 q = p.zy - at;
+    p.zy = at + vec2(q.x*c - q.y*s, q.x*s + q.y*c);
+    n.zy = vec2(n.z*c - n.y*s, n.z*s + n.y*c);
+  }
+  void pose(inout vec3 p, inout vec3 n, vec4 how, vec2 limb, float mine){
+    float hip = abs(how.z), which = floor(limb.x + .5), much = limb.y, stride = how.y;
+    vec3 at = p;
+    if (how.z < 0.) {
+      if (which > .5 && which < 2.5 && stride > .001) {
+        float ph = how.x + (which < 1.5 ? 0. : PI);
+        // The knee folds while the foot comes forward, and gives a little as the weight lands on it.
+        float knee = (1.75*max(0., cos(ph))*max(0., cos(ph)) + .22*max(0., sin(ph + .5)))*stride*much;
+        bend(p, n, vec2(.02, hip*.54), -knee*smoothstep(hip*.60, hip*.48, at.y));
+        bend(p, n, vec2(0., hip), sin(ph)*stride*much*smoothstep(hip*1.06, hip*.80, at.y));
+      } else if (which > 2.5 && which < 4.5) {
+        float ph = how.x + (which < 3.5 ? PI : 0.), a = sin(ph)*stride*.85;
+        bend(p, n, vec2(-.03, hip*1.25), (stride*.6 + max(0., a)*.7)*much*smoothstep(hip*1.30, hip*1.18, at.y));
+        bend(p, n, vec2(-.012, hip*1.575), a*much*smoothstep(hip*1.62, hip*1.42, at.y));
+      } else if (which > 4.5) {
+        float a = how.w*smoothstep(hip*1.60, hip*1.72, at.y), c = cos(a), s = sin(a);
+        p.xz = vec2(p.x*c + p.z*s, p.z*c - p.x*s); n.xz = vec2(n.x*c + n.z*s, n.z*c - n.x*s);
+      }
+      // The body sinks as the legs part, and rolls over whichever foot is down. Standing, it is never quite still.
+      float busy = smoothstep(0., .12, stride);
+      p.y -= hip*(1. - cos(sin(how.x)*stride))*1.0;
+      p.x += (cos(how.x)*.05*stride*busy + sin(uTime*.55 + mine)*.014*(1. - busy))*smoothstep(0., hip, at.y);
+      p.z += stride*.10*max(0., at.y - hip)*1.2;
+    } else if (which > .5 && which < 4.5) {
+      float fore = step(which, 2.5);
+      // A heavy animal moves one foot at a time; a light one trots, two and two.
+      float turn = hip > .6 ? (which < 1.5 ? .25 : which < 2.5 ? .75 : which < 3.5 ? 0. : .5) : (which < 1.5 || which > 3.5 ? 0. : .5);
+      float ph = how.x + turn*PI2, z = fore > .5 ? hip*.40 : -hip*.52;
+      float low = smoothstep(hip*.62, hip*.50, at.y);
+      bend(p, n, vec2(z, hip*.54), -1.9*max(0., cos(ph))*stride*low);
+      bend(p, n, vec2(z, hip*1.02), sin(ph)*stride*smoothstep(hip*1.10, hip*.72, at.y));
+    } else if (which > 4.5) {
+      // Head down in the grass, or nodding along with the walk.
+      bend(p, n, vec2(hip*.50, hip*1.10), -(how.w*1.05 + sin(how.x*2.)*stride*.14)*much);
+    } else p.y += abs(sin(how.x))*stride*.03*smoothstep(hip*.6, hip, at.y);
+  }`
+/** Every vehicle, animal and passer-by, in one material and one draw. */
 export function crowdMaterial(table: THREE.DataTexture) {
   return hazy(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'crowd', (s) => {
     s.uniforms.uCrowd = { value: table }
+    Object.assign(s.uniforms, surf, behind)
     kitPatch(true)(s)
     s.vertexShader = s.vertexShader
       .replace('#include <common>', `#include <common>
-        uniform highp sampler2D uCrowd; varying vec3 vPaint; varying vec3 vAccent; varying vec2 vShine;`)
-      .replace('vTurn = normalMatrix;', 'vTurn = normalMatrix*mat3(batchingMatrix);')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nint who = int(getIndirectIndex(gl_DrawID));')
-      .replace(/transformed \+= normal \* \(sin\(ph\)[^;]*;/, `
-        float up = max(0., position.y - 1.2);
-        transformed.x += sin(uTime*8.5)*.3*up;
-        transformed.y -= abs(sin(uTime*8.5))*.06*up;`)
-      .replace('#include <project_vertex>', `
-        vec4 c0 = texelFetch(uCrowd, ivec2(0, who), 0), c1 = texelFetch(uCrowd, ivec2(1, who), 0), c2 = texelFetch(uCrowd, ivec2(2, who), 0);
+        attribute vec2 uv1; uniform highp sampler2D uCrowd; varying vec3 vPaint; varying vec3 vAccent; varying vec2 vShine; varying vec2 vPage;`)
+      .replace('void main() {', `${LIMBS}\nvoid main() {`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
+        int who = int(getIndirectIndex(gl_DrawID));
+        vec4 c0 = texelFetch(uCrowd, ivec2(0, who), 0), c1 = texelFetch(uCrowd, ivec2(1, who), 0), how = texelFetch(uCrowd, ivec2(2, who), 0);
         vPaint = c0.rgb; vAccent = c1.rgb; vShine = vec2(c0.a, c1.a);
-        float hip = abs(c2.z), stride = c2.y;
-        if (stride > .001 && hip > 0.) {
-          float below = max(0., hip*(c2.z > 0. ? 1.12 : 1.) - position.y);
-          float leg = clamp(position.x*14., -1., 1.)*(c2.z > 0. ? sign(position.z) : 1.);
-          float arm = c2.z < 0. ? smoothstep(.17, .20, abs(position.x))*smoothstep(.66, .72, position.y/hip) : 0.;
-          if (arm > .5) { below = max(0., hip*1.62 - position.y)*.55; leg = -leg; }
-          float swing = sin(c2.x)*leg;
-          transformed.z += swing*below*stride;
-          if (arm < .5) transformed.y += max(0., cos(c2.x)*leg)*below*stride*.32;
-          else transformed.y += abs(swing)*below*stride*.2;
-        }
-        if (c2.w > .001 && c2.z > 0.) {
-          // Head down in the grass: everything ahead of the shoulders turns about the base of the neck.
-          vec2 neck = vec2(hip*.72, hip*1.45);
-          float part = smoothstep(neck.x, neck.x + hip*.42, position.z)*step(hip*1.02, position.y);
-          float a = part*c2.w*1.05;
-          vec2 q = transformed.zy - neck;
-          transformed.zy = neck + vec2(q.x*cos(a) + q.y*sin(a), q.y*cos(a) - q.x*sin(a));
-        }
-        #include <project_vertex>`)
+        vec3 posed = position;
+        vPage = how.z == 0. ? uv1 : vec2(-1., 0.);
+        if (how.z != 0.) pose(posed, objectNormal, how, vec2(uv1.x, 1. - uv1.y), c0.r*50. + c1.g*30.);`)
+      .replace('vTurn = normalMatrix;', 'vTurn = normalMatrix*mat3(batchingMatrix); transformed = posed;')
     s.fragmentShader = `#define WORN 1.\n${s.fragmentShader}`
-      .replace('uniform vec3 uPaint; uniform vec3 uAccent; uniform vec2 uFinish; uniform vec2 uDial;', 'varying vec3 vPaint; varying vec3 vAccent; varying vec2 vShine;\n#define uDial vec2(0.)\n#define uPaint vPaint\n#define uAccent vAccent\n#define uFinish vec2(.36, .04)\n')
+      .replace('uniform vec3 uPaint; uniform vec3 uAccent; uniform vec2 uFinish; uniform vec2 uDial;', `varying vec3 vPaint; varying vec3 vAccent; varying vec2 vShine; varying vec2 vPage; uniform sampler2D uLivery;\n#define uDial vec2(0.)\n#define uPaint vPaint\n#define uAccent vAccent\n#define uFinish vec2(.34, .04)\n
+        ${BEHIND_GLSL}`)
       .replace(' uniform vec3 uLamp;', '')
+      // Signwriting, over the paint but under the dust.
+      .replace('float grain = mod(vKit.x, 2.)', `if (vPage.x > .0002) { vec4 art = texture2D(uLivery, vPage); diffuseColor.rgb = mix(diffuseColor.rgb, art.rgb*.92, art.a); }
+        // Wool and cotton take a colour as paint does, but never shine like it.
+        bool living = vPage.x < -.5; if (living) painted = accented = 0.;
+        float grain = mod(vKit.x, 2.)`)
+      .replace('float cloth = smoothstep(.70, .80, grain)', `if (living) {
+          // Wool and hair close to: flecked, never one flat colour.
+          float fleck = tn(vAt.xy*210. + vAt.z*160.)*.6 + tn(vAt.zy*vec2(520., 300.) + vAt.x*410.)*.4;
+          diffuseColor.rgb *= 1. + (fleck - .5)*.5*(1. - smoothstep(2., 11., distance(cameraPosition, vHazeP)))*smoothstep(.55, .8, grain);
+        }
+        float cloth = (living ? 0. : 1.)*smoothstep(.70, .80, grain)`)
       // Red glass is a tail lamp; anything else that glows is a headlamp.
       .replace('* uLamp;', '* (vColor.r > vColor.g*2.5 ? vShine.y : vShine.x);')
-      .replace('\nmaterial.clearcoat *= painted*(1. - dust*2.);', '')
+      .replace('\nmaterial.clearcoat *= painted*max(0., 1. - dust*2.);', '')
+      .replace('#include <lights_fragment_maps>', `${ROUND_ABOUT}
+        #if NUM_DIR_LIGHTS > 0
+        if (painted > .5 || accented > .5) {
+          // Lacquer: what is around it, faintly head on and brightly at a glance.
+          vec3 top = normalize(vec3(viewMatrix[1].x, viewMatrix[1].y, viewMatrix[1].z));
+          vec3 ground = (directionalLights[0].color*max(dot(directionalLights[0].direction, top), 0.) + skyColor(vec3(0., .5, .5))*2.2)*RECIPROCAL_PI;
+          float glance = pow(1. - clamp(dot(geometryViewDir, geometryNormal), 0., 1.), 5.);
+          reflectedLight.indirectSpecular += around(inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix), .10, ground)*(.045 + .6*glance)*(1. - dust)*(1. - dust);
+        }
+        #endif`)
+  })
+}
+
+/** Shadows of the same, walking as they walk. Thin legs are drawn stouter, or the shadow picture would lose them and the body float free. */
+export function crowdShade(table: THREE.DataTexture) {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide })
+  m.onBeforeCompile = (s) => {
+    s.uniforms.uCrowd = { value: table }
+    s.uniforms.uTime = atmos.uTime
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', `#include <common>
+        attribute vec2 uv1; uniform highp sampler2D uCrowd; uniform float uTime;
+        ${LIMBS}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          int who = int(getIndirectIndex(gl_DrawID));
+          vec4 c0 = texelFetch(uCrowd, ivec2(0, who), 0), c1 = texelFetch(uCrowd, ivec2(1, who), 0), how = texelFetch(uCrowd, ivec2(2, who), 0);
+          if (how.z != 0.) {
+            vec3 n = normal;
+            pose(transformed, n, how, vec2(uv1.x, 1. - uv1.y), c0.r*50. + c1.g*30.);
+            transformed += n*.03;
+          }
+        }`)
+  }
+  m.customProgramCacheKey = () => 'crowd-shade'
+  return m
+}
+
+/** Car windows: nearly black glass that shows the sky and slopes at a glance and the people inside head on. */
+export function paneMaterial() {
+  return hazy(new THREE.MeshStandardMaterial({ color: 0x0b1110, roughness: 0.06, metalness: 0, transparent: true, depthWrite: false, side: THREE.DoubleSide }), 'pane', (s) => {
+    Object.assign(s.uniforms, behind)
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${BEHIND_GLSL}`)
+      .replace('#include <opaque_fragment>', `
+        vec3 eye = normalize(vViewPosition), face = normal*sign(dot(normal, eye) + 1e-4);
+        float glance = pow(1. - clamp(dot(eye, face), 0., 1.), 4.), mirrored = .07 + .75*glance;
+        #if NUM_DIR_LIGHTS > 0
+          vec3 top = normalize(vec3(viewMatrix[1].x, viewMatrix[1].y, viewMatrix[1].z));
+          vec3 ground = (directionalLights[0].color*max(dot(directionalLights[0].direction, top), 0.) + skyColor(vec3(0., .5, .5))*2.2)*RECIPROCAL_PI;
+          outgoingLight = around(inverseTransformDirection(reflect(-eye, face), viewMatrix), .03, ground)*mirrored + reflectedLight.directSpecular;
+        #endif
+        // A film of road dust catches the light, thickest in the corners the wipers never reach.
+        outgoingLight += uHorizon*vec3(.10,.09,.075)*.5;
+        diffuseColor.a = clamp(.30 + mirrored*.8, 0., .96);
+        outgoingLight /= max(diffuseColor.a, .3);
+        #include <opaque_fragment>`)
   })
 }
 
 /**
  * Buildings, walls and boulders. The UV says what each face is made of (SKINS in blender/helpers.py):
- * 1 stone, 2 plaster, 3-5 timber with its grain along x, y or z, 6 bark, 7 slate.
+ * 1 rock, 2 plaster, 3-5 timber with its grain along x, y or z, 6 bark, 7-8 slate and 9-10 tin whose slope runs along z or x,
+ * 11 rubble walling, 12 something off the printed sheet (tools/wares.json), where uv1 says, 13 concrete.
  */
 export const propMaterial = () =>
   hazy(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'kit', (s) => {
     kitPatch(false)(s)
     Object.assign(s.uniforms, surf, detail)
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vAt; varying vec3 vOut; varying mat3 vTurn;')
+      .replace('#include <common>', '#include <common>\nattribute vec2 uv1; varying vec2 vPage; varying float vUp; varying vec3 vAt; varying vec3 vOut; varying mat3 vTurn;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vAt = position; vOut = normal; vTurn = mat3(viewMatrix*modelMatrix);
+        vAt = position; vOut = normal; vTurn = mat3(viewMatrix*modelMatrix); vPage = uv1; vUp = position.y;
         #ifdef USE_INSTANCING
           float grown = length(instanceMatrix[0].xyz);
           // No two boulders wear the same piece of rock.
@@ -416,43 +634,79 @@ export const propMaterial = () =>
         #endif`)
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
-        varying vec3 vAt; varying vec3 vOut; varying mat3 vTurn; uniform float uDetail; vec3 grit = vec3(0.);
+        varying vec2 vPage; varying float vUp; varying vec3 vAt; varying vec3 vOut; varying mat3 vTurn; uniform float uDetail; uniform sampler2D uWares; vec3 grit = vec3(0.);
         ${SURF_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        if (vKit.x > 1.5 && vKit.x < 3.5) {
+        float skin = floor(vKit.y*.5 + .25);
+        if (vKit.x > 1.5 && vKit.x < 3.5 && skin < .5) {
           // Sun-faded cotton, block-printed with lines of prayer.
           vec2 p = vec2(vAt.x + vAt.z*.2, vAt.y);
-          float ink = step(.42, fract(p.y*17.))*step(.40, tn(vec2(p.x*46., floor(p.y*17.)*7.)))*smoothstep(.25, .45, abs(fract(p.x*1.7) - .5) + .28);
+          float ink = smoothstep(.34, .5, fract(p.y*31.))*smoothstep(.36, .5, tn(vec2(p.x*95., floor(p.y*31.)*7.)))*smoothstep(.25, .45, abs(fract(p.x*1.7) - .5) + .28);
           float grey = dot(diffuseColor.rgb, vec3(.3, .5, .2));
           diffuseColor.rgb = mix(vec3(grey), diffuseColor.rgb, .74)*(.62 + .26*tn(p*7.));
-          diffuseColor.rgb *= 1. - .42*ink;
+          diffuseColor.rgb *= 1. - .34*ink;
         }
-        float skin = floor(vKit.y*.5 + .25);
-        if (skin > .5) {
-          bool timber = skin > 2.5 && skin < 5.5;
-          float l = skin < 1.5 ? ${layer('rock')} : skin < 2.5 ? ${layer('plaster')} : timber ? ${layer('wood')} : skin < 6.5 ? ${layer('bark')} : ${layer('rock')};
-          float per = skin < 1.5 ? .42 : skin < 2.5 ? .5 : timber ? .8 : skin < 6.5 ? 1.4 : .9;
-          vec3 avg = skin < 1.5 || skin > 6.5 ? ${mean('rock')} : skin < 2.5 ? ${mean('plaster')} : timber ? ${mean('wood')} : ${mean('bark')};
+        bool ware = skin > 11.5 && skin < 12.5, iron = skin > 8.5 && skin < 10.5;
+        if (ware) diffuseColor.rgb *= texture2D(uWares, vPage).rgb;
+        else if (skin > .5 && skin < 13.5) {
+          bool timber = skin > 2.5 && skin < 5.5, lime = skin > 1.5 && skin < 2.5, roof = skin > 6.5 && skin < 10.5;
+          float l, per; vec3 avg;
+          if (skin < 1.5) { l = ${layer('rock')}; per = .42; avg = ${mean('rock')}; }
+          else if (lime) { l = ${layer('plaster')}; per = .31; avg = ${mean('plaster')}; }
+          else if (timber) { l = ${layer('wood')}; per = .8; avg = ${mean('wood')}; }
+          else if (skin < 6.5) { l = ${layer('bark')}; per = 1.4; avg = ${mean('bark')}; }
+          else if (skin < 8.5) { l = ${layer('slate')}; per = .25; avg = ${mean('slate')}; }
+          else if (iron) { l = ${layer('tin')}; per = .5; avg = ${mean('tin')}; }
+          else if (skin < 11.5) { l = ${layer('stone')}; per = .46; avg = ${mean('stone')}; }
+          else { l = ${layer('pale')}; per = .5; avg = ${mean('pale')}; }
           vec3 w = abs(vOut); w *= w; w *= w; w *= w; w /= w.x + w.y + w.z;
+          // A roof is looked at from above however steep it is.
+          if (roof && abs(vOut.y) > .25) w = vec3(0., 1., 0.);
           vec3 q = vAt*per, gx = dFdx(q), gy = dFdy(q), c = vec3(0.);
           for (int i = 0; i < 3; i++) {
             float k = i == 0 ? w.x : i == 1 ? w.y : w.z;
             if (k < .04) continue;
             // u and v run along the two axes this face spans; grain follows u.
             int a = i == 0 ? 2 : 0, b = i == 1 ? 2 : 1;
-            if (timber && b == int(skin) - 3) { int t = a; a = b; b = t; }
+            if ((timber && b == int(skin) - 3) || (roof && i == 1 && (skin > 9.5 || (skin > 7.5 && skin < 8.5)))) { int t = a; a = b; b = t; }
             vec2 p = vec2(q[a], q[b]), dx = vec2(gx[a], gx[b]), dy = vec2(gy[a], gy[b]);
             c += surfC(p, l, dx, dy)*k;
             if (uDetail > .5) { vec3 n = surfN(p, l, dx, dy); grit[a] += n.x*k; grit[b] += n.y*k; }
           }
           vec3 how = clamp(c/avg, .15, 2.6);
-          // Painted boards keep their colour; bare ones take on the wood's.
-          diffuseColor.rgb *= mix(vec3(dot(how, vec3(.3333))), how, .6);
-          // Dirt and damp climb up from the ground on walls.
-          if (skin > 1.5 && skin < 2.5) diffuseColor.rgb *= .80 + .20*smoothstep(-.2, 1.2, vAt.y + tn(vAt.xz*1.5 + vAt.y)*.9);
+          if (timber) {
+            how = mix(vec3(1.), min(how, vec3(1.9)), .72);
+            // Painted boards keep their colour until the weather has it off them; bare ones take on the wood's.
+            vec3 d = diffuseColor.rgb; d = mix(vec3(dot(d, vec3(.3, .55, .15))), d, .84)*1.08; float top = max(d.r, max(d.g, d.b)), low = min(d.r, min(d.g, d.b));
+            float coat = clamp(smoothstep(.96, 1.06, max(d.g, d.b)/max(d.r, .004)) + smoothstep(.77, .83, 1. - low/max(top, .004)), 0., 1.);
+            vec3 stretch = skin < 3.5 ? vec3(3., 22., 22.) : skin < 4.5 ? vec3(22., 3., 22.) : vec3(22., 22., 3.);
+            vec3 at = vAt*stretch;
+            float worn = tn(at.xy + at.z)*.5 + tn(at.zy*.37 + at.x*.5 + 7.)*.5;
+            float chip = coat*smoothstep(.60, .68, worn)*.85;
+            diffuseColor.rgb = mix(d*mix(vec3(dot(how, vec3(.3333))), how, .4*(1. - coat)), vec3(.135, .105, .080)*how*min(1., top*9.), chip);
+          } else if (lime) {
+            // Lichen and damp climb from the ground and run down from the eaves; the middle of a wall stays cleanest.
+            float damp = clamp(.30 + .75*(1. - smoothstep(-.2, 1.5, vUp + tn(vAt.xz*1.5 + vAt.y)*1.1)), 0., 1.);
+            diffuseColor.rgb *= mix(vec3(1.), how, damp)*(.80 + .20*smoothstep(-.2, 1.2, vUp));
+            grit *= .5 + .5*damp;
+          } else diffuseColor.rgb *= mix(vec3(dot(how, vec3(.3333))), how, iron ? .8 : .6);
         }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize(normal + vTurn*grit*.9);`)
+        normal = normalize(normal + vTurn*grit*.9);
+        bool brass = skin > 14.5;
+        if (iron || brass) {
+          // Old tin still catches the sky at a slant; brass and steel show it everywhere.
+          vec3 eye = normalize(vHazeP - cameraPosition), up = inverseTransformDirection(normal, viewMatrix);
+          vec3 back = reflect(eye, up);
+          vec3 above = skyColor(normalize(vec3(back.x, abs(back.y) + .03, back.z)));
+          float rim = pow(1. - abs(dot(eye, up)), 4.);
+          if (brass) {
+            above *= mix(.16, 1., smoothstep(-.12, .2, back.y));
+            totalEmissiveRadiance += above*mix(diffuseColor.rgb*1.5, vec3(1.), rim)*.42;
+            diffuseColor.rgb *= .5;
+          } else totalEmissiveRadiance += above*vec3(1., .9, .78)*(.02 + .32*rim)*clamp(dot(diffuseColor.rgb, vec3(1.6)), .2, 1.);
+          diffuseColor.rgb *= .92;
+        }`)
   }, 'ground')
 
 export function waterMaterial() {
@@ -488,12 +742,12 @@ export function waterMaterial() {
         float white = f0 + (rapid - .5)*.44 + .16*smoothstep(1., .15, deep);
         float bub = near > 0. ? mix(.5, froth(rv), near) : .5;
         foam = smoothstep(.52, .78, white + (bub - .5)*.42);
-        foam = mix(foam, foam*.6 + .10*rapid, far);
+        foam = mix(foam, foam*foam*.55, far);
         // Snowmelt milky with ground rock: jade where it runs deep, stone showing through at the edge.
         vec3 glacial = mix(uShoal, uDeep, smoothstep(.1, 2.0, deep));
         diffuseColor.rgb = mix(glacial*(.72 + .55*f0), vec3(.70,.74,.73)*(.74 + .5*bub), foam*.92);
         diffuseColor.a = smoothstep(.02, .3, deep) * mix(.66, 1., max(foam, smoothstep(.15, 1.0, deep)));`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.10, .85, max(foam, far*.45));')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(.10, .85, max(foam, far*.30));')
       .replace('#include <normal_fragment_maps>', `
         vec2 dn = vec2(flow(rv + vec2(.30, 0.)) - f0, flow(rv + vec2(0., .8)) - f0);
         if (near > 0.) dn += vec2(froth(rv + vec2(.05, 0.)) - bub, froth(rv + vec2(0., .12)) - bub)*near*.5*(.35 + foam);

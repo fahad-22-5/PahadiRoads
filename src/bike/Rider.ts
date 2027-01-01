@@ -245,6 +245,15 @@ export class Rider {
   clutch = 0
   brake = 0
   private tap = 0
+  /** How far the left boot has moved the gear lever, + up, and how far the right one has tipped the brake pedal, in radians. */
+  lever = 0
+  press = 0
+  /** The last kick at the lever in Manual: when, which way, and how far it went before something stopped it. */
+  private box: Bike['box'] = null
+  private kicks = 0
+  private kicked = Infinity
+  private kick = 0
+  private jam = 0
   private glance = 0
   /** The body is not bolted on: it nods with the throttle and brakes, and sinks and rises after the bike does. */
   private nod = 0
@@ -317,11 +326,37 @@ export class Rider {
     const dt = clamp(t - this.last, 0, 0.1)
     this.last = t
     const eyes = this.how === 'eyes'
+    const { box } = b
     const still = 1 - smoothstep(0.25, 1.4, b.v)
-    this.down += (still - this.down) * damp(still > this.down ? 7 : 10, dt)
-    this.clutch += (Math.max(b.shift > 0 ? 1 : 0, still) - this.clutch) * damp(20, dt)
-    this.brake += (Math.max(b.braking, still * 0.4) - this.brake) * damp(16, dt)
-    this.tap += ((b.shift > 0 ? 1 : 0) - this.tap) * damp(18, dt)
+    if (box) {
+      if (box !== this.box) this.kicks = box.kicks
+      if (box.kicks !== this.kicks) {
+        this.kicks = box.kicks
+        const { said } = box
+        // Standing, the boot has to come up off the road first.
+        this.kicked = -0.13 * this.down
+        this.kick = box.way * (said === 'none' ? 0.3 : said === 'crunch' || said === 'overrev' ? 0.55 : 1)
+        this.jam = said === 'crunch' ? 1 : 0
+      }
+      this.kicked += dt
+      const up = this.kicked < 0.55 ? 0 : still
+      this.down += (up - this.down) * damp(up > this.down ? 7 : 22, dt)
+      // The fingers are the rider's own: exactly as far as the trigger and the buttons say.
+      this.clutch += (b.clutch - this.clutch) * damp(45, dt)
+      this.brake += (b.braking - this.brake) * damp(45, dt)
+      const x = this.kicked
+      this.tap = smoothstep(0, 0.06, x) * (1 - smoothstep(0.13 + this.jam * 0.14, 0.27 + this.jam * 0.16, x))
+      this.lever = this.tap * (this.kick + this.jam * 0.22 * Math.sin(t * 95))
+      this.press = b.rear * 0.2
+    } else {
+      this.down += (still - this.down) * damp(still > this.down ? 7 : 10, dt)
+      this.clutch += (Math.max(b.shift > 0 ? 1 : 0, still) - this.clutch) * damp(20, dt)
+      this.brake += (Math.max(b.braking, still * 0.4) - this.brake) * damp(16, dt)
+      this.tap += ((b.shift > 0 ? 1 : 0) - this.tap) * damp(18, dt)
+      this.lever = this.tap * (1 - this.down)
+      this.press = Math.max(b.braking * 0.16, b.lock * 0.2)
+    }
+    this.box = box
 
     // Shoulders and hips go to the inside of the bend, down out of the wind, up on rough ground, back under the brakes.
     const side = clamp(b.lean * 1.25 - b.leanRate * 0.12, -1, 1)
@@ -363,7 +398,7 @@ export class Rider {
       U.set(0, 1, 0).addScaledVector(e, -e.y).normalize()
       const held = GRIP.makeBasis(e, U, V.crossVectors(e, U)).setPosition(g)
       // Opening the throttle rolls the wrist down; braking and the clutch lift it a touch.
-      const twist = k ? b.throttle * 0.2 - this.brake * 0.05 : -this.clutch * 0.04
+      const twist = k ? b.throttle * (box ? 0.34 : 0.2) - this.brake * 0.05 : -this.clutch * 0.04
       // ---- the shoulder
       const shoulder = P
       if (eyes) shoulder.set(0.2 + side * s * 0.03, 1.11 + this.drop.y + tall * 0.1 - low * 0.05, -0.265 + this.drop.z + low * 0.1 - s * turn * 0.3)
@@ -419,7 +454,7 @@ export class Rider {
       const px = this.peg.x + foot * 0.165
       const py = lerp(this.peg.y, PEG.y - SOLE + foot * 0.014 - b.heave, foot) + lift
       const pz = this.peg.z - foot * 0.05
-      const toe = k ? Math.max(b.braking * 0.16, b.lock * 0.2) : -this.tap * 0.28 * (1 - foot)
+      const toe = k ? this.press : -(box ? this.lever : this.tap) * 0.28 * (1 - foot)
       m[o + 6].makeRotationX(toe).setPosition(px, py, pz)
       const ankle = W.copy(ANKLE).sub(PEG).applyMatrix4(m[o + 6])
       // Knees hold the tank; the inside one opens towards the bend.

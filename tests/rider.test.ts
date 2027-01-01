@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
+import { DRIVE } from '../src/bike/drive.ts'
 import { Bike } from '../src/bike/physics.ts'
 import { Rider } from '../src/bike/Rider.ts'
 import { BIKES, BIKE_IDS, type BikeId } from '../src/bike/spec.ts'
@@ -50,7 +51,7 @@ const seat = (id: BikeId) => {
       }
     })
   }
-  return { rider, pose }
+  return { rider, pose, b }
 }
 
 describe('how the rider sits', () => {
@@ -78,5 +79,41 @@ describe('how the rider sits', () => {
         expect(a.stretch).toBeLessThan(1.16)
       }
     }
+  })
+  it('works the clutch, brakes, throttle and gear lever of the Classic as far as the rider asks', () => {
+    const { rider, pose, b } = seat('classic350')
+    pose(0, { v: 10 })
+    b.handOver(DRIVE.classic350)
+    const box = b.box!
+    pose(0, { v: 10, clutch: 0, braking: 0, rear: 0 })
+    expect(rider.clutch).toBeLessThan(0.02)
+    pose(0, { clutch: 0.5, braking: 0.3, rear: 1 })
+    expect(rider.clutch).toBeCloseTo(0.5, 1)
+    expect(rider.brake).toBeCloseTo(0.3, 1)
+    expect(rider.press).toBeGreaterThan(0.15)
+    for (const throttle of [0, 1]) for (const clutch of [0, 1]) for (const a of pose(0, { throttle, clutch, braking: 1 })) expect(a.wrist).toBeLessThan(10)
+    /** The furthest the lever goes in the half second after a kick. */
+    const kick = (by: 1 | -1, set: Partial<Bike>) => {
+      Object.assign(b, set)
+      box.change(by, b.v, 0.335)
+      let far = 0
+      const at = new THREE.Matrix4()
+      for (let i = 0; i < 30; i++) {
+        rider.pose(b, (clockwork += 1 / 60), at)
+        if (Math.abs(rider.lever) > Math.abs(far)) far = rider.lever
+      }
+      return far
+    }
+    let clockwork = 100
+    rider.pose(b, clockwork, new THREE.Matrix4())
+    box.step(1 / 120, 0, 1, { v: 10, other: 0, push: 5, hold: 3 }, 0.335)
+    expect(kick(1, {})).toBeGreaterThan(0.9)
+    expect(kick(-1, {})).toBeLessThan(-0.9)
+    // Refused, it stops half way.
+    box.shifting = 0
+    box.step(1 / 120, 0.8, 0, { v: 10, other: 0, push: 5, hold: 3 }, 0.335)
+    const stuck = kick(1, {})
+    expect(box.said).toBe('crunch')
+    expect(Math.abs(stuck)).toBeLessThan(0.85)
   })
 })

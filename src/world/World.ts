@@ -65,6 +65,33 @@ const FOOTPRINT: Partial<Record<SiteKind, [number, number]>> = {
   chai_stall: [2.9, 2.6], dhaba: [5, 4.2], temple: [2.6, 2.6], viewpoint: [4.4, 3.3],
 }
 
+/** The practice road: flat, dead straight and empty, with a hill at the end of every lap. */
+export const SCHOOL_LAP = 2200
+export const HILL_AT = 1900
+export const HILL_LEN = 300
+const HILL_GRADE = 0.07
+/** How high the practice road has climbed by z. */
+function school(z: number) {
+  const lap = Math.floor(z / SCHOOL_LAP)
+  const t = z - lap * SCHOOL_LAP - HILL_AT
+  // The height gained while the slope eases in or out over `w` metres.
+  const ease = (x: number, w: number) => {
+    const u = clamp(x / w, 0, 1)
+    return w * (u * u * u - (u * u * u * u) / 2) + Math.max(0, x - w)
+  }
+  const top = ease(HILL_LEN, 60) - ease(60, 60)
+  return HILL_GRADE * (lap * top + ease(t, 60) - ease(t - HILL_LEN + 60, 60))
+}
+/** Where the practice road begins. */
+export function schoolRoad(seed: number): GenState {
+  const g: GenState = {
+    i: 0, x: RIVERSIDE, z: 0, y: 0, th: 0, k: 0, grade: 0, dir: 1, bias: 0, biasRate: 0, turning: 0, entryTh: 0, legS: 0,
+    legs: [{ len: Infinity, grade: 0, hairpin: false, climb: 1, river: 'run' }], rng: 1, school: true,
+  }
+  g.y = new World(seed, g).macro(g.x, 0)
+  return g
+}
+
 /** Everything needed to resume generation from a point. JSON-serialisable. */
 export interface GenState {
   i: number
@@ -94,6 +121,8 @@ export interface GenState {
   halts?: number
   /** Hairpins counted so far. */
   bends?: number
+  /** This is the practice road. */
+  school?: boolean
 }
 
 export interface RoadPoint {
@@ -129,6 +158,8 @@ export class World {
   /** Distance outside the nearest building pad, and to the nearest footpath. */
   lastPad = 999
   lastPath = 999
+  /** The same for running water, which counts as a path too. */
+  lastWater = 999
   sites: Site[] = []
   /** Distances along the road at which a stream crosses it. */
   fords: number[] = []
@@ -139,8 +170,10 @@ export class World {
   private siteCells = new Map<string, Site[]>()
   private cells = new Map<string, number[]>()
   private bank = 0
+  private readonly practice: boolean
 
   constructor(seed: number, resume?: GenState, start = 0) {
+    this.practice = !!resume?.school
     this.seed = seed | 0
     this.journey = new Journey(resume ? (resume.start ?? 0) : start)
     if (resume) this.gen = structuredClone(resume)
@@ -175,10 +208,12 @@ export class World {
   // ---------------------------------------------------------------- landform
 
   centre(z: number) {
+    if (this.practice) return 9 * noise2(z / 260, 0.5, this.seed + 1)
     return 300 * noise2(z / 2600, 0.5, this.seed + 1) + 80 * noise2(z / 880, 7.5, this.seed + 2)
   }
 
   floor(z: number) {
+    if (this.practice) return school(z)
     return 60 * noise2(z / 4200, 3.5, this.seed + 3)
   }
 
@@ -243,10 +278,18 @@ export class World {
     return d * lerp(0.3, 1, smoothstep(18, 60, Math.abs(x - this.centre(z))))
   }
 
+  /** What sort of stretch this is: 1 where great trees close over the road, -1 where the forest opens on a flower meadow. */
+  stretch(z: number) {
+    const turns = this.practice ? 0 : this.journey.coverAt(z).turns
+    if (turns === 0) return 0
+    const n = noise2(z / 600, 31.5, this.seed + 130)
+    return turns * (smoothstep(0.1, 0.3, n) - smoothstep(-0.18, -0.4, n))
+  }
+
   /** 0 = open meadow, 1 = dense forest. */
   forest(x: number, z: number) {
     const n = noise2(x / 210, z / 210, this.seed + 50) + 0.45 * noise2(x / 60, z / 60, this.seed + 51)
-    const wood = smoothstep(-0.38, 0.3, n + this.journey.coverAt(z).woods)
+    const wood = smoothstep(-0.38, 0.3, n + this.journey.coverAt(z).woods + this.stretch(z) * 0.32)
     return wood > 0 ? wood * (1 - this.tea(x, z)) : 0
   }
 
@@ -555,6 +598,14 @@ export class World {
       if (this.checkpoints.length > 24) this.checkpoints.shift()
     }
     this.push(g)
+    if (this.practice) {
+      const y = g.y + school(g.z + STEP) - school(g.z)
+      g.grade = (y - g.y) / STEP
+      g.y = y
+      g.z += STEP
+      g.i++
+      return
+    }
 
     let leg = g.legs[0]
     let kCmd: number
@@ -697,6 +748,7 @@ export class World {
 
   /** Where the monsoon has had the tarmac: 0 sound, 1 potholes from edge to edge. */
   broken(s: number) {
+    if (this.practice) return 0
     for (const f of this.fords) if (Math.abs(s - f) < 9) return smoothstep(9, 5, Math.abs(s - f))
     const n = noise2(s / 210, 14.5, this.seed + 90)
     if (n < 0) return 0
@@ -793,6 +845,7 @@ export class World {
           near = Math.min(near, Math.hypot(x - ax - ex * t, z - az - ez * t))
         }
         this.lastPath = Math.min(this.lastPath, near)
+        this.lastWater = Math.min(this.lastWater, near)
         if (near < 17) {
           const H = q.water === 'ford' ? 3 : 9 + 5 * noise2(q.i, 0.5, this.seed + 99)
           const f = (h - q.y) / H
@@ -822,7 +875,7 @@ export class World {
   height(x: number, z: number, cell = 2): number {
     let natural = this.macro(x, z) + this.detail(x, z, cell)
     this.lastNatural = natural
-    this.lastPad = this.lastPath = 999
+    this.lastPad = this.lastPath = this.lastWater = 999
     const cx = Math.floor(x / HASH)
     const cz = Math.floor(z / HASH)
     const plots = this.siteCells.size ? this.siteCells.get(`${cx},${cz}`) : undefined

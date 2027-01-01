@@ -8,11 +8,15 @@ out along the bar, y is up and z is ahead, with the middle of the grip at 0."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bikekit import *
+from mathutils import noise
 
 reset()
-JACKET, HIDE, TRIM = 0x7c5530, 0x43281a, 0x5e3f25
-DENIM, FADED, STITCH = 0x35455f, 0x4a5c79, 0xb98a4c
-GLOVE, PALM = 0x5a3721, 0x35221a
+# Ridden behind all day, so as finely made as the bike.
+Kit.hero = 1.5
+FINE = 3
+JACKET, HIDE, TRIM = 0x4a3020, 0x2c1c14, 0x3a2617
+DENIM, FADED, STITCH = 0x3a434f, 0x4e5863, 0xb98a4c
+GLOVE, PALM = 0x3d281b, 0x271a14
 BOOT, SOLE = 0x4a2b1a, 0x171412
 CANVAS, STRAP, BRASS = 0x565c3a, 0x5b3822, 0xb58c3c
 SCARF, CREAM = 0x8a2a24, 0xe9e0c9
@@ -33,10 +37,12 @@ class Skin:
     """A closed surface at(t, angle, offset) that patches, seams and pockets can lie on."""
 
     def lay(self, k, n, seg, col, caps=True, t0=0.0, t1=1.0, off=0.0, **kw):
+        n, seg = n * FINE, seg * FINE
         k.loft([[self.at(t0 + (t1 - t0) * i / n, -s / seg * TAU, off) for s in range(seg)] for i in range(n + 1)], col, caps=caps, **kw)
 
     def panel(self, k, t0, t1, p0, p1, nu, nv, off, col, lip=True, **kw):
         """Four-sided piece sewn on: its edges tuck into the cloth below."""
+        nu, nv = nu * FINE, nv * FINE
         verts, faces = [], []
         a = 1 if lip else 0
         us = ([0] if lip else []) + [i / nu for i in range(nu + 1)] + ([1] if lip else [])
@@ -51,7 +57,7 @@ class Skin:
                 faces.append([j * w + i, j * w + i + 1, (j + 1) * w + i + 1, (j + 1) * w + i])
         k.add(verts, faces, col, **kw)
 
-    def oval(self, k, tc, pc, rt, rp, off, col, seg=12, **kw):
+    def oval(self, k, tc, pc, rt, rp, off, col, seg=36, **kw):
         verts = [self.at(tc, math.radians(pc), off)]
         for r, o in ((0.55, off), (0.93, off * 0.9), (1.0, -0.002)):
             for s in range(seg):
@@ -64,6 +70,7 @@ class Skin:
         k.add(verts, faces, col, **kw)
 
     def seam(self, k, t0, t1, p, n, col, r=0.0022, off=0.0012, **kw):
+        n *= FINE
         k.tube([self.at(t0 + (t1 - t0) * i / n, math.radians(p), off) for i in range(n + 1)], r, col, 4, caps=False, **kw)
 
 
@@ -73,13 +80,23 @@ def fold(t, a, t0, a0, wide, amp, skew=0.0, spread=1.0):
     return amp * c * math.exp(-((t - t0 - skew * math.remainder(a - a0, TAU)) / wide) ** 2)
 
 
+def crumple(t, a, long, seed, amp):
+    """Small creases that run round a limb, sharp in the valleys, crossing here and there. Strongest where it bends."""
+    p = Vector((math.cos(a) * 0.9, math.sin(a) * 0.9, t * long * 13 + seed))
+    warp = noise.noise(p * 0.7 + Vector((3, 1, 7))) * 0.8
+    r = abs(noise.noise(p + Vector((0, 0, warp)))) + 0.45 * abs(noise.noise(p * 2.1 + Vector((5, 2, warp))))
+    return amp * (min(1.0, r * 2.6) - 0.62)
+
+
 class Limb(Skin):
     """A sleeve or trouser leg. Angle 0 faces `up`, 90 degrees is t x up."""
 
-    def __init__(self, pts, radii, up, folds=(), squash=1.0, n=6):
+    def __init__(self, pts, radii, up, folds=(), squash=1.0, n=12):
         self.p = catmull(pts, n)
         self.r = [v.x for v in catmull([(r, 0, 0) for r in radii], n)]
         self.folds, self.squash = folds, squash
+        self.long = sum((b - a).length for a, b in zip(self.p, self.p[1:]))
+        self.seed = self.p[0].x * 31 + self.p[0].y * 17
         t0 = (self.p[1] - self.p[0]).normalized()
         nrm = Vector(up)
         self.n = []
@@ -96,7 +113,9 @@ class Limb(Skin):
         n, b = self.n[i][0].lerp(self.n[i + 1][0], q), self.n[i][1].lerp(self.n[i + 1][1], q)
         r = self.r[i] + (self.r[i + 1] - self.r[i]) * q + off
         for w in self.folds:
-            r += fold(t, a, w[0], w[1], w[2] * 1.45, w[3] * 1.35, *w[4:])
+            r += fold(t, a, w[0], w[1], w[2] * 1.3, w[3] * 1.35, *w[4:])
+        # Cuffs and shoulder seams are sewn flat.
+        r += crumple(t, a, self.long, self.seed, 0.0050 * min(1, t * 9, (1 - t) * 9) * (0.55 + 0.45 * math.cos((t - 0.5) * TAU))) if 0 < t < 1 else 0
         return c + (n * math.cos(a) + b * math.sin(a) * self.squash) * r
 
 
@@ -116,6 +135,7 @@ class Trunk(Skin):
         d = self.d[i] + (self.d[i + 1] - self.d[i]) * q
         for w in self.folds:
             off += fold(t, a, *w)
+        off += crumple(t, a * 1.0, 0.6, 4.2, 0.0055 * max(0.0, min(1, t * 8, (1 - t) * 8)))
         c, sn = math.cos(a), math.sin(a)
         x = math.copysign(abs(c) ** 0.86, c) * (s.z + off)
         front = sn * (d + off)
@@ -394,7 +414,7 @@ shell(-75, 75, -22, 32, -0.09, 0x0d0d0f, 12, 4, rough=0.95)
 shell(-180, 180, -50, -44, 0.012, 0x211a17, 28, 1, rough=0.85)
 d.loft([[C + Vector((math.sin(q) * w, y, math.cos(q) * w * 1.12)) for q in [s / 18 * TAU for s in range(12)]] for w, y in ((0.093, -0.106), (0.082, -0.098), (0.075, -0.06))], 0x1a1614, caps=False, rough=0.95)
 # Smoked visor, rubber gasket and pivots.
-shell(-69, 69, -16, 25.5, 0.028, 0x10161f, 16, 5, rough=0.05, metal=0.45)
+shell(-69, 69, -16, 25.5, 0.028, 0x565e68, 40, 12, rough=0.04, metal=0.95)
 for e0, e1 in ((25, 28.5), (-18.5, -15.5)):
     shell(-71, 71, e0, e1, 0.034, 0x1d1d20, 14, 1, rough=0.6)
 for s in (-1, 1):
@@ -430,7 +450,7 @@ hand, pinch = h.build(ao=0.55, ao_dist=0.03, ground=False), f.build(ao=0.5, ao_d
 head = d.build(origin=PIVOT, ao=0.35, ao_dist=0.08, ground=False)
 obs += [hand, pinch, head]
 twice = [o_ for o_ in obs if o_.name in ('rider_arm', 'rider_leg', 'rider_boot', 'rider_hand', 'rider_pinch')]
-budget('rider', obs, 12000)
+budget('rider', obs, 60000)
 print('KIT rider with both sides:', sum(tris(o_) for o_ in obs) + sum(tris(o_) for o_ in twice))
 
 if '--no-render' not in sys.argv:

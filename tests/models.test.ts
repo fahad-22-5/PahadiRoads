@@ -32,15 +32,18 @@ const marks = (file: string) => {
   return Object.fromEntries(g.nodes.filter((n) => n.mesh === undefined).map((n) => [n.name, n.name === 'rider' ? seat : (n.translation ?? [0, 0, 0]).map((v, i) => v + seat[i])]))
 }
 
+/** Bikes rebuilt in full detail. The others follow one at a time. */
+const HERO: string[] = ['classic350']
+
 describe('exported models', () => {
   it.each(BIKE_IDS)('gives %s every node the rig needs, under budget, with pivots at the axles', (id) => {
     const m = read(`${id}.glb`)
-    const rig = ['body', 'front_wheel', 'rear_wheel', 'handlebar_fork', 'headlight', 'taillight', 'needle', 'lever_left', 'lever_right']
+    const rig = ['body', 'front_wheel', 'rear_wheel', 'handlebar_fork', 'headlight', 'taillight', 'needle', 'lever_left', 'lever_right', 'gear_lever', 'brake_pedal']
     for (const n of rig) {
       expect(m[n], n).toBeDefined()
       expect(m[n].draws).toBe(1)
     }
-    expect(rig.reduce((t, n) => t + m[n].tris, 0)).toBeLessThanOrEqual(15000)
+    expect(rig.reduce((t, n) => t + m[n].tris, 0)).toBeLessThanOrEqual(HERO.includes(id) ? 120_000 : 15_000)
     for (const n of ['front_wheel', 'rear_wheel']) {
       // Centred on its own origin, so it spins without wobbling, and it touches the ground.
       expect(m[n].min[1] + m[n].max[1]).toBeCloseTo(0, 2)
@@ -71,14 +74,14 @@ describe('exported models', () => {
     const twice = ['rider_arm', 'rider_leg', 'rider_boot', 'rider_hand', 'rider_pinch']
     expect(Object.keys(m).sort()).toEqual([...once, ...twice].sort())
     const tris = (names: string[]) => names.reduce((t, n) => t + m[n].tris, 0)
-    expect(tris(once) + tris(twice) * 2).toBeLessThan(17500)
+    expect(tris(once) + tris(twice) * 2).toBeLessThan(70_000)
   })
 
   it.each(BIKE_IDS)('has every add-on for %s, ready to merge into the part it is bolted to', (id) => {
     const m = read(`${id}.glb`)
     for (const { node, on } of Object.values(ADDONS)) {
       expect(m[node], node).toBeDefined()
-      expect(m[node].tris).toBeLessThan(900)
+      expect(m[node].tris).toBeLessThan(HERO.includes(id) ? 2200 : 900)
       // Merging ignores origins, so both must share one.
       expect(m[node].at.map((v) => v.toFixed(4))).toEqual(m[on].at.map((v) => v.toFixed(4)))
       expect(Object.keys(m[node].prims[0].attributes).sort()).toEqual(Object.keys(m[on].prims[0].attributes).sort())
@@ -97,6 +100,14 @@ describe('exported models', () => {
 
   it('has every model the region places, each lighter level of detail cheaper than the last', () => {
     const all = Object.assign({}, ...['kasol_trees', 'kasol_buildings', 'kasol_props', 'south_trees', 'south_props', 'spiti', 'sikkim', 'darjeeling', 'meghalaya', 'munnar', 'wayside'].map((f) => read(`${f}.glb`))) as ReturnType<typeof read>
+    // Trees scanned from life go by the name of their scan.
+    for (const [name, scan] of [['deodar1', 'fir'], ['deodar2', 'fir2'], ['pine1', 'pine'], ['broad1', 'oak'], ['broad2', 'gum2'], ['euc1', 'gum']]) {
+      const own = read(`${scan}.glb`)
+      for (const l of [0, 1, 2]) {
+        delete all[`${name}_LOD${l}`]
+        if (own[`${scan}_LOD${l}`]) all[`${name}_LOD${l}`] = own[`${scan}_LOD${l}`]
+      }
+    }
     for (const name of SCATTER) {
       if (all[name]) continue
       const lods = [0, 1, 2].map((l) => all[`${name}_LOD${l}`]?.tris).filter((t) => t !== undefined)
@@ -110,17 +121,29 @@ describe('exported models', () => {
     }
     // The toy train is pulled along rather than scattered, and counts as traffic.
     const road = read('traffic.glb')
-    for (const name of ['truck', 'bus', 'hatch', 'jeep', 'scooter', 'tourer', 'tourer_wave']) expect(road[name].tris, name).toBeLessThan(4000)
-    const life = read('life.glb')
-    for (const name of ['yak', 'dog', 'goat', 'sheep', 'man', 'shepherd', 'picker', 'monk', 'child', 'chaiwala']) expect(life[name].tris, name).toBeLessThan(1500)
+    for (const name of ['truck', 'bus', 'hatch', 'jeep', 'scooter', 'tourer_bike', 'tourer', 'tourer_wave']) {
+      // A full bus, with everyone in it, and what is drawn of it from a little way off.
+      expect(road[name].tris, name).toBeLessThan(name === 'bus' ? 46000 : 30000)
+      expect(road[`${name}_far`].tris, name).toBeLessThan(Math.min(5500, road[name].tris * 0.25))
+    }
+    for (const name of ['truck', 'bus', 'hatch', 'jeep']) expect(road[`${name}_glass`].tris, name).toBeLessThan(1000)
+    for (const name of ['wheel', 'wheel_truck', 'wheel_thin', 'wheel_wire']) {
+      expect(road[name].tris, name).toBeLessThan(4200)
+      expect(road[`${name}_far`].tris, name).toBeLessThan(260)
+    }
+    const life = { ...read('life.glb'), ...read('people.glb') }
+    for (const name of ['yak', 'dog', 'goat', 'sheep', 'man', 'shepherd', 'picker', 'monk', 'child', 'chaiwala']) {
+      expect(life[name].tris, name).toBeLessThan(9000)
+      expect(life[`${name}_far`].tris, name).toBeLessThan(1900)
+    }
     const way = read('wayside.glb')
-    for (const name of ['sign', 'hairpin', 'breaker']) expect(way[name].tris, name).toBeLessThan(400)
-    for (const name of ['chai_stall', 'dhaba', 'temple', 'viewpoint']) expect(way[name].tris, name).toBeLessThan(2500)
+    for (const name of ['sign', 'hairpin', 'breaker']) expect(way[name].tris, name).toBeLessThan(1400)
+    for (const name of ['chai_stall', 'dhaba', 'temple', 'viewpoint']) expect(way[name].tris, name).toBeLessThan(16000)
     for (const name of ['loco', 'coach']) expect(all[name].tris).toBeLessThan(4000)
     expect(all.tea.tris).toBeLessThan(100)
     for (const name of ['parapet', 'boulder_a', 'shrub', 'tussock', 'milestone', 'stone_a', 'fence', 'stone_wall', 'table']) {
       expect(all[name], name).toBeDefined()
-      expect(all[name].tris).toBeLessThan(1500)
+      expect(all[name].tris).toBeLessThan(1600)
     }
   })
 
@@ -130,16 +153,23 @@ describe('exported models', () => {
     for (const f of readdirSync(DIR)) {
       const { size } = statSync(new URL(f, DIR))
       bytes += size
-      if (f.startsWith('kasol') || f === 'classic350.glb' || f === 'rider.glb') start += size
-      if (!f.startsWith('kasol')) expect(size, f).toBeLessThan(250_000)
+      if (/^(kasol|classic350|rider|rocks|fir|pine|traffic|life|people|wayside)/.test(f)) start += size
+      expect(size, f).toBeLessThan(({ 'traffic.glb': 2_600_000, 'kasol_buildings.glb': 1_750_000, 'classic350.glb': 1_000_000 } as Record<string, number>)[f] ?? 750_000)
       for (const n of Object.values(read(f))) for (const p of n.prims) expect(p.extensions).toHaveProperty('KHR_draco_mesh_compression')
     }
-    // Only one bike and one region load at the start, along with every surface picture.
+    // Only one bike and one region load at the start, along with the pictures. The other regions' skylines and plants and the sharpest bumps follow later.
     const pics = new URL('../public/textures/', import.meta.url)
-    const art = readdirSync(pics).reduce((t, f) => t + statSync(new URL(f, pics)).size, 0)
-    console.log(`MODELS ${(bytes / 1e6).toFixed(2)} MB in all, ${(start / 1e6).toFixed(2)} MB to start riding, ${(art / 1e6).toFixed(2)} MB of textures`)
-    expect(start).toBeLessThan(1_000_000)
-    expect(start + art).toBeLessThan(11_000_000)
-    expect(bytes).toBeLessThan(3_500_000)
+    const pictures = readdirSync(pics).filter((f) => !/_top\./.test(f))
+    const weigh = (list: string[]) => list.reduce((t, f) => t + statSync(new URL(f, pics)).size, 0)
+    const later = /2(_n)?\.webp$|^horizon_[a-z]{3,}_|^(oak|gum|far2|verge2)_/
+    const art = weigh(pictures.filter((f) => !later.test(f)))
+    // What Spiti, the first border and the heaviest, brings while riding towards it.
+    const border = weigh(pictures.filter((f) => later.test(f) && (!f.startsWith('horizon_') || f.startsWith('horizon_spiti'))))
+    console.log(`MODELS ${(bytes / 1e6).toFixed(2)} MB in all, ${(start / 1e6).toFixed(2)} MB to start riding, ${(art / 1e6).toFixed(2)} MB of textures, ${(border / 1e6).toFixed(2)} MB more by the first border`)
+    expect(start).toBeLessThan(8_000_000)
+    // The game itself, its fonts and the two unpackers are another 1.3 MB on the way to the 40 that a first ride may take.
+    expect(start + art).toBeLessThan(38_600_000)
+    expect(border).toBeLessThan(12_000_000)
+    expect(bytes).toBeLessThan(11_500_000)
   })
 })

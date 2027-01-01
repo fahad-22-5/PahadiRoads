@@ -7,6 +7,8 @@ import type { Bike } from './physics.ts'
 
 /** For riders whose system asks for less movement: no shaking, and the horizon stays level. */
 const STILL = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+/** About how high the handlebars are, in metres. */
+const BARS = 1.05
 const AHEAD = { yaw: 0, pitch: 0, away: false }
 
 /** All camera state is in world space (doubles), so origin shifts are invisible. */
@@ -24,6 +26,8 @@ export class CameraRig {
   private shake = 0
   private lift = 0
   private mode: CameraMode | 'rest' | null = null
+  /** How far the bike rests onto the rider's boot while it stands, in radians to the left. */
+  tipped = 0
   /** Says whether a spot is inside a passing vehicle. */
   covered: (x: number, z: number, near: number) => boolean = () => false
   /** How far back the camera may stand before something is in the way, as a share of where it wants to be. */
@@ -33,6 +37,8 @@ export class CameraRig {
   private shotS = 0
   private shotD = 0
   private shotH = 0
+  /** The buzz of the engine as it reaches the camera, up and across. */
+  private buzz = [0, 0]
   private p = newRoadPoint()
   private target = new THREE.Vector3()
   private up = new THREE.Vector3()
@@ -48,14 +54,19 @@ export class CameraRig {
     const now = place ? 'rest' : mode
     const fresh = this.mode !== now
     this.mode = now
+    // A big single shakes most at idle and again near the top; between them it hums.
+    const turning = STILL || b.rpm > 5e4 ? 0 : b.rpm / 60
+    const strong = b.spec.thump * (smoothstep(3000, 700, b.rpm) * 0.8 + smoothstep(3200, 6000, b.rpm) * 0.55 + 0.22 + b.throttle * 0.25)
+    this.buzz[0] = turning ? Math.sin(t * turning * Math.PI) * strong : 0
+    this.buzz[1] = turning ? Math.sin(t * turning * Math.PI * 2 + 1.3) * strong * 0.6 : 0
     if (place) this.rest(cam, b, world, place, ox, oz, fresh, t)
     else if (mode === 'cinematic') this.cinematic(dt, cam, b, world, ox, oz, fresh, t)
     else if (mode === 'handlebar') this.handlebar(dt, cam, b, ox, oz, fresh, eyes)
-    else this.chase(dt, cam, b, world, ox, oz, fresh, eyes)
+    else this.chase(dt, cam, b, world, ox, oz, fresh, eyes, t)
     this.yaw = Math.atan2(this.fwd.x, this.fwd.z)
   }
 
-  private chase(dt: number, cam: THREE.PerspectiveCamera, b: Bike, world: World, ox: number, oz: number, fresh: boolean, eyes: Pick<Look, 'yaw' | 'pitch'>) {
+  private chase(dt: number, cam: THREE.PerspectiveCamera, b: Bike, world: World, ox: number, oz: number, fresh: boolean, eyes: Pick<Look, 'yaw' | 'pitch'>, t: number) {
     // Look toward where the road is going, not just where the bike points.
     world.at(b.s + 9 + b.v * 0.75, this.p)
     const ahead = wrapAngle(this.p.th - b.yaw)
@@ -66,13 +77,13 @@ export class CameraRig {
       this.lookYaw = goal
       this.by = b.y
       this.pitch = b.roadPitch
-      this.dist = 4.6
+      this.dist = 5
       this.roll = 0
     }
     this.lookYaw += wrapAngle(goal - this.lookYaw) * damp(lerp(2.6, 4.4, speed), dt)
     this.by += (b.y - this.by) * damp(13, dt)
     this.pitch += (b.roadPitch - this.pitch) * damp(2.4, dt)
-    this.dist += (4.5 + speed * 0.9 + clamp(b.accel, -8, 5) * 0.16 - this.dist) * damp(3.2, dt)
+    this.dist += (4.9 + speed * 1.2 + clamp(b.accel, -8, 5) * 0.16 - this.dist) * damp(3.2, dt)
     this.roll += (b.lean * 0.27 - this.roll) * damp(5, dt)
     this.shake += (b.rattle * smoothstep(3, 12, b.v) * 1.05 + b.scrape + Math.min(1.5, b.hit * 0.6) + b.spin * 0.25 - this.shake) * damp(12, dt)
     if (STILL) this.shake = this.roll = 0
@@ -89,8 +100,10 @@ export class CameraRig {
     while (room > 0.4 && this.covered(b.x - sx * this.dist * room, b.z - sz * this.dist * room, 0.35)) room -= 0.12
     this.room = fresh || room < this.room ? room : this.room + (room - this.room) * damp(2.5, dt)
     const back = this.dist * this.room * Math.cos(slope * 0.8) * Math.cos(eyes.pitch * 0.8)
-    const jx = Math.sin(b.s * 7.1) * 0.02 * this.shake
-    const jy = Math.sin(b.s * 9.7 + 1) * 0.03 * this.shake
+    // A chase camera floats on a mount of its own: the road reaches it, the engine hardly.
+    const drift = STILL ? 0 : 0.012 * speed
+    const jx = Math.sin(b.s * 7.1) * 0.02 * this.shake + (Math.sin(t * 1.7) + Math.sin(t * 2.9 + 1)) * drift
+    const jy = Math.sin(b.s * 9.7 + 1) * 0.03 * this.shake + (Math.sin(t * 2.3 + 2) + Math.sin(t * 3.7)) * drift * 0.7 + this.buzz[0] * 0.0008
     const x = b.x - sx * back + sz * side + sz * jx
     const z = b.z - sz * back - sx * side - sx * jx
     let y = this.by + 1.92 + speed * 0.12 - b.tuck * 0.22 + b.heave * 0.4 - Math.sin(slope * 0.8) * this.dist + jy + Math.sin(eyes.pitch * 0.8) * this.dist
@@ -107,7 +120,7 @@ export class CameraRig {
     const reach = 7 - 4.5 * turned
     this.target.set(b.x + sx * reach + sz * side * 0.4 - ox, this.by + 1.18 + Math.sin(slope) * reach - Math.min(0, eyes.pitch) * 5, b.z + sz * reach - sx * side * 0.4 - oz)
     this.aim(cam, this.roll * Math.cos(eyes.yaw))
-    this.lens(cam, lerp(56, 77, speed) + clamp(b.accel, -5, 5) * 0.9 + b.tuck * 5, dt, fresh)
+    this.lens(cam, lerp(50, 64, speed) + clamp(b.accel, -5, 5) * 0.7 + b.tuck * 3, dt, fresh)
   }
 
   private handlebar(dt: number, cam: THREE.PerspectiveCamera, b: Bike, ox: number, oz: number, fresh: boolean, eyes: Pick<Look, 'yaw' | 'pitch'>) {
@@ -122,24 +135,25 @@ export class CameraRig {
     const lz = -Math.sin(b.yaw)
     const fx = Math.sin(b.yaw)
     const fz = Math.cos(b.yaw)
-    const off = Math.sin(a) * h + into
+    // Standing, the eyes stay level but go over with the handlebars, so these stay in the middle of the picture.
+    const off = Math.sin(a) * h + into + Math.sin(this.tipped) * BARS + this.buzz[1] * 0.0009
     const back = lerp(cam.aspect < 1 ? 0.5 : 0.37, 0.12, over) - b.tuck * 0.1 + b.brace * 0.05
     this.x = b.x + lx * off - fx * back
-    this.y = b.y + Math.cos(a) * h
+    this.y = b.y + Math.cos(a) * h + this.buzz[0] * 0.0013
     this.z = b.z + lz * off - fz * back
     cam.position.set(this.x - ox, this.y, this.z - oz)
     this.roll = STILL ? 0 : this.roll + (b.lean * 0.8 - this.roll) * damp(10, dt)
     // The rider's eyes lead into the corner.
     const look = b.yaw + clamp(b.k * 2.4, -0.15, 0.15)
     this.lookYaw = fresh ? look : this.lookYaw + wrapAngle(look - this.lookYaw) * damp(9, dt)
-    const dip = Math.tan(b.roadPitch) * 10 - 1.9 - b.pitch * 6 + b.lift * 6
+    const dip = Math.tan(b.roadPitch) * 10 - 1.9 - b.pitch * 6 + b.lift * 6 + this.buzz[0] * 0.006 + (STILL ? 0 : Math.sin(b.s * 8.3) * 0.02 * b.rattle * smoothstep(3, 12, b.v))
     // Nobody's neck goes all the way round.
     const turn = clamp(eyes.yaw, -2.5, 2.5)
     const eye = this.lookYaw + turn
     const level = Math.cos(turn)
     this.target.set(cam.position.x + Math.sin(eye) * 10, cam.position.y + dip * Math.max(0.15, level) - eyes.pitch * 9, cam.position.z + Math.cos(eye) * 10)
     this.aim(cam, this.roll * level)
-    this.lens(cam, lerp(58, 74, smoothstep(2, 30, b.v)) + b.tuck * 4 + (cam.aspect < 1 ? 9 : 0), dt, fresh)
+    this.lens(cam, lerp(58, 68, smoothstep(2, 30, b.v)) + b.tuck * 3 + (cam.aspect < 1 ? 9 : 0), dt, fresh)
   }
 
   private cinematic(dt: number, cam: THREE.PerspectiveCamera, b: Bike, world: World, ox: number, oz: number, fresh: boolean, t: number): void {

@@ -71,9 +71,9 @@ export class Precipitation {
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
       }`, /* glsl */ `
       void main(){
-        vec3 c = mix(uHorizon*1.12, uZenith, .15) + vec3(1.,.90,.70)*vBeam*1.6;
+        vec3 c = mix(uHorizon*1.12, uZenith, .15) + vec3(1.,.90,.70)*vBeam*1.1;
         float a = (1. - vQ.x*vQ.x) * smoothstep(0., .25, vQ.y) * smoothstep(1., .5, vQ.y);
-        gl_FragColor = vec4(c, a*vA*min(1., .30 + vBeam*.55));
+        gl_FragColor = vec4(c, a*vA*min(1., .30 + vBeam*.32));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`)

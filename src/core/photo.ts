@@ -79,7 +79,7 @@ export async function print(from: HTMLCanvasElement, shot: Shot): Promise<Blob> 
 
 /** Is Kangchenjunga in this picture, in the first light? `yaw` and `pitch` are where the camera looks. */
 export function dawnOnTheMassif(hour: number, yaw: number, pitch: number, fov: number, aspect: number) {
-  // It stands up the valley and a little to the left; see the sky shader.
+  // It stands up the valley and a little to the left; see blender/horizon.py.
   const wide = Math.atan(Math.tan((fov * Math.PI) / 360) * aspect)
   const off = Math.abs(Math.atan2(Math.sin(yaw - 0.34), Math.cos(yaw - 0.34)))
   return hour > 5 && hour < 7.4 && atmos.uMassif.value > 0.4 && atmos.uMist.value < 0.45 && off < wide * 0.9 && Math.abs(pitch - 0.1) < clamp((fov * Math.PI) / 360, 0.15, 0.6)

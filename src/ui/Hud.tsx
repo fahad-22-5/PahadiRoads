@@ -2,13 +2,15 @@ import { useEffect, useRef } from 'react'
 import { BIKE_IDS, BIKES } from '../bike/spec.ts'
 import { clockText } from '../core/climate.ts'
 import { balance, useGarage } from '../core/garage.ts'
-import { loop, ride } from '../core/ride.ts'
+import { loop, ride, school } from '../core/ride.ts'
 import { ahead, wayLeft } from '../core/ahead.ts'
 import { TANK } from '../core/stops.ts'
+import { RIDING } from '../core/modes.ts'
 import { useUi } from '../core/store.ts'
 import type { Mark } from '../core/passport.ts'
 import { REGIONS } from '../world/regions.ts'
-import { pressFor, useDevice } from './keys.ts'
+import { Dash } from './Dash.tsx'
+import { manualKey, pressFor, useDevice } from './keys.ts'
 
 const NEXT: Record<Mark, string> = { chai: 'chai stall', view: 'viewpoint', shrine: 'shrine' }
 
@@ -32,6 +34,7 @@ export function Hud() {
   const clock = useRef<HTMLSpanElement>(null)
   const fade = useRef<HTMLDivElement>(null)
   const state = useRef<HTMLSpanElement>(null)
+  const stall = useRef<HTMLDivElement>(null)
   const hint = useRef<HTMLButtonElement>(null)
   const board = useRef<HTMLSpanElement>(null)
   const title = useUi((s) => s.title || s.garage || s.places || s.photo || s.passport || !!s.rest)
@@ -58,11 +61,13 @@ export function Hud() {
       last = now
       const b = ride.bike
       speed.current!.textContent = String(Math.round(b.speedKmh))
-      gear.current!.textContent = b.v < 0.6 && b.throttle < 0.1 ? 'N' : String(b.gear + 1)
+      const { box } = b
+      root.current!.dataset.dash = String(!!box && useUi.getState().dash)
+      gear.current!.textContent = box ? String(box.gear || 'N') : b.v < 0.6 && b.throttle < 0.1 ? 'N' : String(b.gear + 1)
       dist.current!.textContent = (b.distance / 1000).toFixed(1)
       const have = balance(useGarage.getState().owned, b.distance)
       if (have !== purse) {
-        const text = purse >= 0 && have > purse ? news(purse, have) : ''
+        const text = !school && purse >= 0 && have > purse ? news(purse, have) : ''
         if (text) useUi.getState().set({ notice: text })
         purse = have
       }
@@ -79,7 +84,7 @@ export function Hud() {
       alt.current!.textContent = Math.round(height + b.y).toLocaleString('en-IN')
       clock.current!.textContent = clockText(ride.climate.hour)
       ahead.update(ride.world, b)
-      const known = ahead.next !== null && ahead.left >= 0
+      const known = !school && ahead.next !== null && ahead.left >= 0
       stone.current!.dataset.show = String(known)
       if (known) {
         const [n, u] = wayLeft(ahead.left)
@@ -89,9 +94,17 @@ export function Hud() {
       }
       const low = ride.fuel < 0.25
       state.current!.textContent = [
-        ui.auto ? 'Auto-ride' : b.cruise > 0 && `Holding ${Math.round(b.cruise * 3.6)} km/h`, !ui.auto && ui.gearbox === 'manual' && 'Manual gears',
+        ui.auto ? 'Auto-ride' : b.cruise > 0 && `Holding ${Math.round(b.cruise * 3.6)} km/h`, !ui.auto && ui.riding !== 'easy' && RIDING[ui.riding === 'manual' && !box ? 'semi' : ui.riding][0],
+        loop.time < loop.wordUntil && loop.word, b.held && !school?.hold && 'Hill hold', loop.signal !== 0 && loop.flash !== 0 && !(box && ui.dash) && (loop.signal < 0 ? '◀ left' : 'right ▶'),
         low && `Fuel for ${Math.round(ride.fuel * TANK)} km`, ui.camera !== 'chase' && `${ui.camera} camera`, ui.muted && 'Muted',
       ].filter(Boolean).join(' · ')
+      // The lesson begins with a cold engine, and says so itself.
+      const dead = !!box && !box.on && box.cranking === 0 && !(school && !box.stalled)
+      stall.current!.dataset.show = String(dead)
+      if (dead) {
+        const key = manualKey('starter', ui.device, ui.padMake)
+        stall.current!.textContent = `${box.stalled ? 'Stalled. ' : ''}${box.gear ? `Clutch in + ${key}` : `Press ${key}`} to ${box.stalled ? 'restart' : 'start'}`
+      }
       const { next, stop } = loop
       const quietly = ui.title || ui.menu || ui.garage || ui.places || ui.photo || ui.passport || !!ui.rest || b.crashed > 0
       if (hint.current!.tabIndex !== (quietly || !(next || stop) ? -1 : 0)) hint.current!.tabIndex = quietly || !(next || stop) ? -1 : 0
@@ -100,7 +113,7 @@ export function Hud() {
       hint.current!.dataset.show = String(!quietly && !!(next || stop))
       hint.current!.dataset.stopping = String(!!stop)
       // Cruising steadily needs no instruments.
-      if (Math.abs(b.speedKmh - refV) > 14 || b.v < 3 || b.gravel > 0.5 || (ui.gearbox === 'manual' && !ui.auto)) {
+      if (Math.abs(b.speedKmh - refV) > 14 || b.v < 3 || b.gravel > 0.5 || (ui.riding !== 'easy' && !ui.auto && (!box || ui.dash))) {
         refV = b.speedKmh
         shownAt = now
       }
@@ -116,6 +129,7 @@ export function Hud() {
   return (
     <>
       <div ref={root} className="hud" data-title={title} data-device={device}>
+        <Dash />
         <div className="hud-dial">
           <span ref={speed} className="hud-speed">0</span>
           <span className="hud-unit">km/h</span>
@@ -134,6 +148,7 @@ export function Hud() {
       <button ref={hint} className="hint" data-device={device} tabIndex={-1} onClick={() => dispatchEvent(new CustomEvent('ride-action', { detail: 'stop' }))}>
         <span ref={board} /> · {device === 'touch' ? 'tap' : <kbd>{pressFor('stop', device, make)}</kbd>} <span className="hint-go">to pull over</span><span className="hint-no">to ride on</span>
       </button>
+      <div ref={stall} className="stall" data-school={!!school} data-title={title} data-show="false" role="status" />
       <div ref={fade} className="crash-fade" />
     </>
   )
