@@ -1,5 +1,6 @@
 import { BUILD, type Car, type Make } from '../life/traffic.ts'
 import { behind } from '../render/assets.ts'
+import { SUN_REACH } from '../render/Shade.ts'
 import { clamp, damp } from '../world/noise.ts'
 import { newRoadPoint, STEP, type World } from '../world/World.ts'
 import type { Bike } from './physics.ts'
@@ -17,6 +18,7 @@ export function lookBehind(dt: number, b: Bike, world: World, cars: readonly Car
   const psi = Math.atan2(Math.sin(b.yaw - p.th), Math.cos(b.yaw - p.th))
   // The bend that matters is the one just ridden through.
   const q = world.at(Math.max(world.base * STEP, b.s - 25), back)
+  behind.uShy.value = 0.5 / SUN_REACH
   behind.uWay.value.set(b.d, (p.k + q.k) / 2, psi, b.s % 36)
 
   if ((wait -= dt) < 0) {

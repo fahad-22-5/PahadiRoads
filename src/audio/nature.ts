@@ -1,4 +1,5 @@
 import { clamp, lerp, rngFrom, smoothstep } from '../world/noise.ts'
+import { rushOf } from '../core/rush.ts'
 import type { Company } from '../life/Life.ts'
 import type { RegionId } from '../world/regions.ts'
 import { loopNode, type Sounds } from './sounds.ts'
@@ -65,7 +66,7 @@ const BIRDS: { name: string; night?: boolean; level: number; song: (r: () => num
 const wait = (r: () => number, mean: number) => mean * (0.45 + r() * 1.1)
 
 export class Nature {
-  private bed: Record<'wind' | 'gust' | 'gravel' | 'skid' | 'howl' | 'rain' | 'patter' | 'tyres' | 'river' | 'crickets', GainNode>
+  private bed: Record<'wind' | 'roar' | 'gust' | 'gravel' | 'skid' | 'howl' | 'rain' | 'patter' | 'tyres' | 'river' | 'crickets', GainNode>
   private windTone: BiquadFilterNode
   private gustTone: BiquadFilterNode
   private riverPan: StereoPannerNode
@@ -129,6 +130,7 @@ export class Nature {
 
     this.bed = {
       wind: gain(this.windTone),
+      roar: gain(band('lowpass', 150, 0.6)),
       gust: gain(this.gustTone),
       gravel: gain(band('bandpass', 1500, 0.8)),
       skid: gain(band('bandpass', 1150, 7)),
@@ -386,7 +388,11 @@ export class Nature {
     const set = (p: AudioParam, v: number, tc = 0.15) => p.setTargetAtTime(v, now, tc)
     const rush = smoothstep(3, 32, w.speed)
     const gust = 0.5 + 0.3 * Math.sin(t * 0.37) + 0.2 * Math.sin(t * 0.91 + 2)
-    set(this.bed.wind.gain, rush * 0.4 + w.wind * 0.05)
+    // Past walking pace the air only hisses; at speed it roars in the helmet and comes in buffets.
+    const fast = rushOf(w.speed)
+    const buffet = 0.82 + 0.12 * Math.sin(t * 7.3) * Math.sin(t * 1.9) + 0.06 * Math.sin(t * 13.7 + 1)
+    set(this.bed.wind.gain, (rush * 0.4 + fast * 0.16) * lerp(1, buffet, fast) + w.wind * 0.05, lerp(0.15, 0.05, fast))
+    set(this.bed.roar.gain, fast * fast * 0.5 * buffet, 0.06)
     set(this.windTone.frequency, 240 + w.speed * 26)
     set(this.bed.gust.gain, w.wind * gust * 0.1)
     set(this.gustTone.frequency, 420 + gust * 420)

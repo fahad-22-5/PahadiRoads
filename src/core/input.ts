@@ -2,7 +2,7 @@ import { FIXED_BUTTON, FIXED_KEYS, validKey, type KeyAct, type PadAct } from './
 import { FEEL, Lever, Press, Squeeze, trigger } from './hands.ts'
 import { flip, press, scroll, step } from './panels.ts'
 import type { Feel } from './rumble.ts'
-import { findPad, makeOf, PAD, padBusy, stick, steerOf, type PadButton } from './pad.ts'
+import { findPad, makeOf, PAD, padBusy, shakePad, stick, steerOf, type PadButton } from './pad.ts'
 import { useUi } from './store.ts'
 
 export interface Controls {
@@ -174,35 +174,24 @@ export class Input {
     return codes.some((c) => this.keys.has(c)) ? 1 : 0
   }
 
-  /** Shakes whatever is in the rider's hands, if it can. `low` is the heavy motor, `high` the light one. */
-  rumble(low: number, high: number) {
+  /** Shakes whatever is in the rider's hands, if it can: a phone for real knocks, a controller finely enough to feel the road. */
+  feel(f: Feel) {
     const now = performance.now()
-    const { device, vibrate } = useUi.getState()
-    if (now < this.buzzAt || low + high < 0.03 || !vibrate) return
-    this.buzzAt = now + 90
-    if (device === 'pad') void findPad()?.vibrationActuator?.playEffect?.('dual-rumble', { duration: 110, strongMagnitude: Math.min(1, low), weakMagnitude: Math.min(1, high) }).catch(() => {})
-    // A phone has one motor and only on or off, so only for real knocks.
-    else if (device === 'touch' && low > 0.3) navigator.vibrate?.(Math.min(60, low * 60))
-  }
-
-  /** Manual mode: finer and faster, and in the clutch trigger itself where the controller can. */
-  feel({ low, high, clutch }: Feel) {
-    const now = performance.now()
-    const { device, vibrate } = useUi.getState()
-    if (now < this.buzzAt || low + high + clutch < 0.03 || !vibrate || device !== 'pad') return
-    const motor = findPad()?.vibrationActuator as (GamepadHapticActuator & { effects?: string[] }) | null | undefined
-    if (!motor?.playEffect) return
-    this.buzzAt = now + 45
-    const both = { duration: 75, strongMagnitude: low, weakMagnitude: high }
-    // Some browsers refuse by throwing, some by a promise that fails. Riding goes on either way.
-    try {
-      const done = motor.effects?.includes('trigger-rumble')
-        ? motor.playEffect('trigger-rumble' as GamepadHapticEffectType, { ...both, leftTrigger: clutch, rightTrigger: 0 } as GamepadEffectParameters)
-        : motor.playEffect('dual-rumble', both)
-      void done?.catch(() => {})
-    } catch {
-      this.buzzAt = now + 5000
+    const { device, vibrate, shake, pads } = useUi.getState()
+    if (now < this.buzzAt || !vibrate) return
+    if (device === 'touch') {
+      // A phone has one motor and only on or off.
+      if (f.low <= 0.3) return
+      this.buzzAt = now + 90
+      navigator.vibrate?.(Math.min(60, f.low * 60 * shake))
+      return
     }
+    if (device !== 'pad' || f.low + f.high + f.clutch + f.gas + f.front + f.back < 0.03) return
+    this.buzzAt = now + 45
+    // Each trigger feels like what it works.
+    const of = (b: PadButton) => (b === pads.throttle ? f.gas : b === pads.clutch ? f.clutch : b === pads.front ? f.front : b === pads.rear ? f.back : 0)
+    const [left, right] = this.byHand ? [of('lt'), of('rt')] : [f.front, f.gas]
+    if (!shakePad(f.low * shake, f.high * shake, 75, left * shake, right * shake)) this.buzzAt = now + 5000
   }
 
   poll(): Controls {

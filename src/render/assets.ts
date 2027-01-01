@@ -169,6 +169,8 @@ export const behind = {
   uClock: { value: new THREE.Vector4() },
   /** Height of the ground under the wheels. */
   uFoot: { value: 0 },
+  /** How near, as a share of the sun's reach, something must be for its shadow on the bike to come from the bike's own sharp picture alone. */
+  uShy: { value: 0 },
 }
 const BEHIND_GLSL = `uniform vec4 uWay; uniform vec4 uHead; uniform vec2 uBanks; uniform vec4 uTail; uniform vec4 uTailHue; uniform vec4 uClock; uniform float uFoot;
   /**
@@ -299,6 +301,15 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         #endif
         transformed += normal * (sin(ph)*.05 + sin(ph*2.3 + 1.)*.025)${standard ? '*.24' : ''};
       }`)
+  if (glass) {
+    // The large shadow picture is too coarse for the bike's own shapes: where the sun skims along them it drew rings.
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uShy;')
+      .replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>
+        #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+          vDirectionalShadowCoord[ 0 ].z -= uShy*vDirectionalShadowCoord[ 0 ].w;
+        #endif`)
+  }
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', `#include <common>\nvarying vec2 vKit;${standard ? ' uniform vec3 uLamp;' : ''}${glass ? ' uniform vec2 uSignal;' : ''}`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${standard ? 'totalEmissiveRadiance += diffuseColor.rgb * step(3.5, vKit.x) * step(vKit.x, 5.5) * uLamp;\ntotalEmissiveRadiance += diffuseColor.rgb / (1. + dot(diffuseColor.rgb, vec3(.6))) * step(5.5, vKit.x) * step(vKit.x, 7.5) * uDial.x;' : PANES}${glass ? '\nif (vKit.x > 9.5) totalEmissiveRadiance += diffuseColor.rgb * (vAt.x > 0. ? uSignal.x : uSignal.y);' : ''}${glass ? CLOCKLIGHT : ''}`)
@@ -423,9 +434,9 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         float low = WORN > .5 ? 1. - smoothstep(.12, .72, ${glass ? 'vHazeP.y - uFoot' : 'vAt.y'}) : 0.;
         // Spots of every size, few of them large, their edges dried to nothing.
         float spots = tn(vAt.zy*97. + vAt.x*41.)*.38 + tn(vAt.zy*231. + vAt.x*117.)*.36 + tn(vAt.zy*560. + vAt.x*270.)*.26;
-        float splash = smoothstep(.60, .84, spots + low*.10 + tn(vAt.zy*9. + vAt.x*6.)*.16 - .08)*low;
+        float splash = smoothstep(.66, .90, spots + low*.10 + tn(vAt.zy*9. + vAt.x*6.)*.16 - .08)*low;
         float streaks = tn(vec2(vAt.z*17. + vAt.x*11., vAt.y*6.));
-        float dust = ((.03 + .12*smoothstep(.2, .95, vUpN))*smoothstep(.25, .9, speck) + low*low*(.10 + .16*streaks)*(1. - .5*uWet) + splash*.42)*(1. - max(cloth, hide)*.45)*(1. - chrome*.75)*(1. - tyre*.45)*(1. - step(3.5, vKit.x))*WORN;
+        float dust = ((.03 + .12*smoothstep(.2, .95, vUpN))*smoothstep(.25, .9, speck) + low*low*(.10 + .16*streaks)*(1. - .5*uWet) + splash*.34)*(1. - max(cloth, hide)*.45)*(1. - chrome*.93)*(1. - tyre*.62)*(1. - step(3.5, vKit.x))*WORN;
         dust = clamp(dust, 0., .85);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.205,.176,.140)*(1. - .55*uWet), dust);
         // Rain soaks into cloth and leather and leaves both darker.
@@ -439,7 +450,13 @@ const kitPatch = (standard: boolean, glass = false) => (s: Patch) => {
         normal = normalize(normal + normalize(vTurn[0])*folds.x + normalize(vTurn[1])*folds.y + normalize(vTurn[2])*folds.z);
         if (relief != 0.) normal = emboss(normal, -vViewPosition, relief);`)
       // Lacquer over the paint only.
-      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= painted*max(0., 1. - dust*2.);')
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>\nmaterial.clearcoat *= painted*max(0., 1. - dust*2.);
+        #ifdef USE_CLEARCOAT
+          // Deep paint: thick lacquer that mirrors more than glass would, over a colour that darkens as it turns away.
+          float glossy = painted*smoothstep(.5, .2, uFinish.x);
+          material.clearcoatF0 = vec3(.04 + .045*glossy);
+          material.diffuseColor *= mix(1., mix(.50, 1.06, smoothstep(.1, .95, abs(dot(normal, normalize(vViewPosition))))), glossy);
+        #endif`)
       .replace('#include <lights_fragment_maps>', glass ? ROUND_ABOUT : '#include <lights_fragment_maps>')
   }
 }

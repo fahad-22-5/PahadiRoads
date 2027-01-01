@@ -147,6 +147,24 @@ There is no measurement of the old models under the same conditions, so what the
 
 - Three seconds into every ride one frame took 49 to 62 ms, when the sharper bumps of all 17 surfaces were joined and handed to the card together. The two now happen in separate frames: the longest in two runs of 14 s was 49 and 42 ms. Sending them layer by layer was tried and was worse, with 22 dips of 35 to 56 ms in place of one.
 
+## Bikes, first person and the rush of speed
+
+2027-01-01, Kasol (seed 2024) at 700 m and 16:00, 1977 x 1112, first person unless said.
+
+| | GPU, median | Frame time, 95% | Draw calls |
+| --- | --- | --- | --- |
+| High, from behind, card at 72 C | 13.2 - 13.4 ms | not taken | 141 - 146 |
+| the same with Rush of speed at zero | 12.9 ms | not taken | 140 |
+| the same without bike and rider | 11.6 ms | not taken | 114 |
+| High, card at 87 C and slowing itself down | 13.3 ms | 15.3 ms | 138 |
+| Medium | 8.2 ms | 15.1 ms | 128 |
+| Low | 4.0 - 6.2 ms | 15.2 ms | 67 |
+
+- High is now within 3.5 ms of its limit, and a hot laptop uses most of that. During 33 s at 90 km/h with the card at 87 C the GPU took 15.1 ms (median) and 18.2 ms (95%), yet 99% of 2110 frames arrived within 16.5 ms. The longest took 31. That ride was before the finer shadow below.
+- Every bike is now built as finely as the Classic 350: 120,000 to 131,000 triangles (limit 135,000), 0.9 to 1.05 MB each. Low still draws the lighter copy. All models together are 14.1 MB. A first ride stays within its 38.6 MB of pictures and models even on the heaviest bike.
+- On High the bike's own shadow picture went from 1024 to 2048 pixels and is read with nine fixed samples. The random samples three.js uses showed as dots on the tank from the saddle. No cost could be measured.
+- Two test runs froze the page. The cause was the test tool, which asked for frames faster than they could be drawn, not the game.
+
 ## Cuts
 
 No feature has been cut or shortened.

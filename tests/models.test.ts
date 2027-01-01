@@ -32,8 +32,8 @@ const marks = (file: string) => {
   return Object.fromEntries(g.nodes.filter((n) => n.mesh === undefined).map((n) => [n.name, n.name === 'rider' ? seat : (n.translation ?? [0, 0, 0]).map((v, i) => v + seat[i])]))
 }
 
-/** Bikes rebuilt in full detail. The others follow one at a time. */
-const HERO: string[] = ['classic350']
+/** The ridden bike is looked at from a hand's breadth all the time, so it has the most detail of anything. Low draws a third of it. */
+const BIKE_TRIS = 135_000
 
 describe('exported models', () => {
   it.each(BIKE_IDS)('gives %s every node the rig needs, under budget, with pivots at the axles', (id) => {
@@ -43,7 +43,7 @@ describe('exported models', () => {
       expect(m[n], n).toBeDefined()
       expect(m[n].draws).toBe(1)
     }
-    expect(rig.reduce((t, n) => t + m[n].tris, 0)).toBeLessThanOrEqual(HERO.includes(id) ? 120_000 : 15_000)
+    expect(rig.reduce((t, n) => t + m[n].tris, 0)).toBeLessThanOrEqual(BIKE_TRIS)
     for (const n of ['front_wheel', 'rear_wheel']) {
       // Centred on its own origin, so it spins without wobbling, and it touches the ground.
       expect(m[n].min[1] + m[n].max[1]).toBeCloseTo(0, 2)
@@ -81,7 +81,7 @@ describe('exported models', () => {
     const m = read(`${id}.glb`)
     for (const { node, on } of Object.values(ADDONS)) {
       expect(m[node], node).toBeDefined()
-      expect(m[node].tris).toBeLessThan(HERO.includes(id) ? 2200 : 900)
+      expect(m[node].tris).toBeLessThan(2200)
       // Merging ignores origins, so both must share one.
       expect(m[node].at.map((v) => v.toFixed(4))).toEqual(m[on].at.map((v) => v.toFixed(4)))
       expect(Object.keys(m[node].prims[0].attributes).sort()).toEqual(Object.keys(m[on].prims[0].attributes).sort())
@@ -150,13 +150,17 @@ describe('exported models', () => {
   it('is Draco-compressed and small', () => {
     let bytes = 0
     let start = 0
+    let heaviest = 0
     for (const f of readdirSync(DIR)) {
       const { size } = statSync(new URL(f, DIR))
       bytes += size
-      if (/^(kasol|classic350|rider|rocks|fir|pine|traffic|life|people|wayside)/.test(f)) start += size
-      expect(size, f).toBeLessThan(({ 'traffic.glb': 2_600_000, 'kasol_buildings.glb': 1_750_000, 'classic350.glb': 1_000_000 } as Record<string, number>)[f] ?? 750_000)
+      // A first ride may be on any of the bikes, but only on one.
+      if (BIKE_IDS.some((id) => f === `${id}.glb`)) heaviest = Math.max(heaviest, size)
+      if (/^(kasol|rider|rocks|fir|pine|traffic|life|people|wayside)/.test(f)) start += size
+      expect(size, f).toBeLessThan(({ 'traffic.glb': 2_600_000, 'kasol_buildings.glb': 1_750_000, ...Object.fromEntries(BIKE_IDS.map((id) => [`${id}.glb`, 1_150_000])) } as Record<string, number>)[f] ?? 750_000)
       for (const n of Object.values(read(f))) for (const p of n.prims) expect(p.extensions).toHaveProperty('KHR_draco_mesh_compression')
     }
+    start += heaviest
     // Only one bike and one region load at the start, along with the pictures. The other regions' skylines and plants and the sharpest bumps follow later.
     const pics = new URL('../public/textures/', import.meta.url)
     const pictures = readdirSync(pics).filter((f) => !/_top\./.test(f))
@@ -170,6 +174,6 @@ describe('exported models', () => {
     // The game itself, its fonts and the two unpackers are another 1.3 MB on the way to the 40 that a first ride may take.
     expect(start + art).toBeLessThan(38_600_000)
     expect(border).toBeLessThan(12_000_000)
-    expect(bytes).toBeLessThan(11_500_000)
+    expect(bytes).toBeLessThan(14_500_000)
   })
 })

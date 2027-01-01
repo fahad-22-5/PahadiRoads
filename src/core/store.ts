@@ -1,5 +1,6 @@
 import { cardName, firstTier } from './graphics.ts'
 import { create } from 'zustand'
+import { STILL } from './rush.ts'
 import type { RegionId } from '../world/regions.ts'
 import type { WeatherChoice } from './climate.ts'
 import { KEYS_START, PAD_START, restore, TRIM, validButton, validKey, validTrim, type KeyMap, type PadMap, type Trim } from './binds.ts'
@@ -11,6 +12,8 @@ import type { Mark } from './passport.ts'
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export type Device = 'keys' | 'pad' | 'touch'
 export type CameraMode = 'chase' | 'handlebar' | 'cinematic'
+/** Where a ride begins: in the saddle. */
+export const HOME_VIEW: CameraMode = 'handlebar'
 
 interface Settings {
   qualityChoice: 'auto' | Quality
@@ -39,8 +42,11 @@ interface Settings {
   /** What a camera adds and eyes do not: smearing at speed, and softness away from the bike. */
   blur: boolean
   focus: boolean
-  /** Shaking the controller or the phone. */
+  /** How strongly speed is shown, 0-1: a wider view, edges that stream past, wind that tugs at the head. */
+  rush: number
+  /** Shaking the controller or the phone, and how hard. */
   vibrate: boolean
+  shake: number
   /** On a touch screen: a thumb on the glass, or tilting the phone. */
   steering: 'thumb' | 'tilt'
 }
@@ -89,7 +95,7 @@ interface UiState extends Settings {
 const KEY = 'pahadi-roads/settings'
 export const mobile = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
 const startQuality: Quality = firstTier(cardName(), mobile)
-const defaults: Settings = { qualityChoice: 'auto', quality: startQuality, volume: 0.7, music: 0.6, muted: false, assist: 0.5, weather: 'auto', flow: true, riding: 'easy', dash: true, antiStall: false, autoBlip: false, hillHold: false, shiftLight: true, pads: PAD_START, keys: KEYS_START, swapped: false, trims: [TRIM, TRIM], blur: false, focus: false, vibrate: true, steering: 'thumb' }
+const defaults: Settings = { qualityChoice: 'auto', quality: startQuality, volume: 0.7, music: 0.6, muted: false, assist: 0.5, weather: 'auto', flow: true, riding: 'easy', dash: true, antiStall: false, autoBlip: false, hillHold: false, shiftLight: true, pads: PAD_START, keys: KEYS_START, swapped: false, trims: [TRIM, TRIM], blur: !STILL, focus: false, rush: 0.8, vibrate: true, shake: 1, steering: 'thumb' }
 
 export function readJson<T>(key: string): Partial<T> {
   try {
@@ -106,7 +112,12 @@ export function writeJson(key: string, value: unknown) {
   }
 }
 
-const saved = readJson<Settings & { gearbox: string }>(KEY)
+/** Raised when a default changes that should also reach riders from before, whose settings were saved without them ever choosing. */
+const EDITION = 2
+const saved = readJson<Settings & { gearbox: string; edition: number }>(KEY)
+// Motion blur started out switched off.
+if ((saved.edition ?? 1) < 2) delete saved.blur
+delete saved.edition
 // Changing gear by hand used to be a setting of its own.
 if (saved.gearbox === 'manual') saved.riding ??= 'semi'
 delete saved.gearbox
@@ -138,12 +149,12 @@ export const useUi = create<UiState>((set) => ({
   padMake: 'xbox',
   auto: true,
   headlight: 'auto',
-  camera: 'chase',
+  camera: HOME_VIEW,
   debug: false,
   set: (p) => set(p),
 }))
 
 useUi.subscribe((s) => {
-  const { qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, vibrate, steering } = s
-  writeJson(KEY, { qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, vibrate, steering })
+  const { qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, rush, vibrate, shake, steering } = s
+  writeJson(KEY, { edition: EDITION, qualityChoice, quality, volume, music, muted, assist, weather, flow, riding, dash, antiStall, autoBlip, hillHold, shiftLight, pads, keys, swapped, trims, blur, focus, rush, vibrate, shake, steering })
 })

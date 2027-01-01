@@ -17,6 +17,8 @@ import { engagement } from './bike/drivetrain.ts'
 import { spot, STEPS } from './core/lesson.ts'
 import { endLesson, KEEP_BEHIND, LOOKAHEAD, loop, origin, perf, ride, saveRide, school } from './core/ride.ts'
 import { Feel } from './core/rumble.ts'
+import { enter as waitFor } from './core/progress.ts'
+import { rushOf, smearOf, speed, STILL } from './core/rush.ts'
 import { useUi, type CameraMode, type Quality } from './core/store.ts'
 import Effects from './Effects.tsx'
 import { Garage } from './garage/Garage.ts'
@@ -45,7 +47,7 @@ import { RoadView } from './world/RoadView.ts'
 import { River } from './world/River.ts'
 import { Verge } from './world/Verge.ts'
 import { Crags } from './world/Crags.ts'
-import { Shade } from './render/Shade.ts'
+import { Shade, SUN_REACH } from './render/Shade.ts'
 import { sharpen } from './render/surfaces.ts'
 import { Scatter } from './world/Scatter.ts'
 import { damp, smoothstep } from './world/noise.ts'
@@ -63,7 +65,7 @@ const TIERS: Record<Quality, { dpr: number; pixels: number; shadow: number; reac
 /** Regions are fetched when the road ahead comes within this many metres of them. */
 const SIGHT = 2600
 
-const CAMERAS: CameraMode[] = ['chase', 'handlebar', 'cinematic']
+const CAMERAS: CameraMode[] = ['handlebar', 'chase', 'cinematic']
 
 const headlightOn = (choice: 'auto' | 'on' | 'off') => (choice === 'auto' ? ride.climate.dim : choice === 'on')
 
@@ -340,7 +342,7 @@ function Ride() {
       c.left = c.bottom = -tier.reach
       c.right = c.top = tier.reach
       c.near = 1
-      c.far = 420
+      c.far = SUN_REACH
       c.updateProjectionMatrix()
       // A bias any larger parts everything from its own shadow.
       sun.shadow.bias = -0.0001
@@ -398,9 +400,10 @@ function Ride() {
     perf.ms += (raw * 1000 - perf.ms) * 0.05
     perf.fps = 1000 / perf.ms
 
+    if (garage.inside) loop.input.poll()
+    // A controller may just have closed the garage: then this frame already belongs to the road.
     banks.on = !garage.inside
     if (garage.inside) {
-      loop.input.poll()
       loop.fade -= loop.fade * damp(4, dt)
       garage.update(dt, t, cam, audio.tuned)
       audio.update(dt, garage.engine, false, garage.indoors(listen(world, b, climate, train.sound, life.sound, loop.rung)), { volume: ui.muted ? 0 : ui.volume, music: ui.music * 0.6, duck: 1, engine: garage.running })
@@ -511,8 +514,9 @@ function Ride() {
       splash.update(dt, t, { x: b.x - ox, y: b.y, z: b.z - oz }, nose, b.v, Math.max(world.wading(b.s), damped * 0.4 * smoothstep(4, 16, b.v)), loosened, (1 - damped) * (1 - soft) * drag * 0.7)
       const reach = b.spec.wheelbase / 2
       marks.update(t, { x: b.x - Math.sin(nose) * reach, y: b.y - Math.tan(b.roadPitch) * reach, z: b.z - Math.cos(nose) * reach }, ox, oz, drag * (1 - soft) * (1 - 0.8 * damped) * (1 - climate.lying))
-      if (b.box) loop.input.feel(feel.update(dt, b))
-      else loop.input.rumble(b.rattle * 0.5 + b.hit * 0.35 + b.lock * 0.3, b.lug * 0.5 + b.spin * 0.35 + b.scrape * 0.4)
+      // Something big going by leaves a wave of air behind it. With the bike riding itself, the controller is half asleep.
+      const { near, big } = life.sound
+      loop.input.feel(feel.update(dt, b, near * near * (0.3 + 0.7 * big), ui.title || ui.rest ? 0 : ui.auto ? 0.5 : 1, world))
     }
     if (t > loop.askAt) {
       loop.askAt = t + 0.7
@@ -534,10 +538,16 @@ function Ride() {
     loop.flash = flash
 
     // ---- bike and camera
+    // Behind the title the bike itself is the thing to see; the ride begins in its saddle.
+    const view = ui.title && ui.camera === 'handlebar' ? 'chase' : ui.camera
+    speed.saddle = view === 'handlebar' && !ui.photo && !ui.rest
+    const shown = ui.photo || ui.rest || view === 'cinematic' ? 0 : ui.rush
+    speed.rush = rig.rush = rushOf(b.v) * shown
+    speed.smear = paused ? 0 : smearOf(b.v) * shown
     model.root.position.set(b.x - ox, b.y, b.z - oz)
     model.apply(b, t, loop.lamp, climate.night, Math.max(climate.mist, climate.rain * 0.7, climate.snow * 0.8), loop.flash)
     lookBehind(dt, b, world, life.traffic.cars, climate.night)
-    model.rider.show(ui.camera !== 'handlebar' || ui.photo || ui.rest ? 'all' : 'eyes')
+    model.rider.show(view !== 'handlebar' || ui.photo || ui.rest ? 'all' : 'eyes')
     if (ui.photo) {
       const { studio } = loop.input
       if (studio.zoom) photo.zoom(Math.exp(-studio.zoom * dt * 1.1))
@@ -556,7 +566,7 @@ function Ride() {
       const { look } = loop.input
       eyes.update(dt, look.x, look.y, look.behind && !paused)
       rig.tipped = model.rider.down * REST
-      rig.update(dt, cam, b, world, ui.camera, ox, oz, t, ui.rest ? loop.place : null, eyes)
+      rig.update(dt, cam, b, world, view, ox, oz, t, ui.rest ? loop.place : null, eyes)
     }
     life.draw(b, ox, oz, climate.night, climate.dim, rig.x, rig.z)
     const broad = shade.update(loop.focus.set(b.x - ox, b.y, b.z - oz), cam.position, loop.upv.set(Math.sin(rig.yaw), 0, Math.cos(rig.yaw)), daylight.dir)
@@ -568,12 +578,12 @@ function Ride() {
     const vz = Math.cos(b.yaw) * b.v
     cam.getWorldDirection(loop.look)
     adapt(dt, world, rig, loop.look, !daylight.faint, 1 - climate.cover * 0.8)
-    drip(paused ? 0 : dt, climate.rain, b.v, ui.camera === 'handlebar' && !ui.photo && !ui.rest)
+    drip(paused ? 0 : dt, climate.rain, b.v, speed.saddle)
     // Without the picture effects the renderer does the tone mapping itself.
     gl.toneMappingExposure = exposure.value
     model.headlight.getWorldPosition(loop.lampAt)
     loop.lampDir.set(Math.sin(b.yaw), -0.06, Math.cos(b.yaw)).normalize()
-    falling.update(dt, climate, rig, loop.look, vx, vz, loop.lampAt, loop.lampDir, loop.lamp * climate.night)
+    falling.update(dt, climate, rig, loop.look, vx, vz, loop.lampAt, loop.lampDir, loop.lamp * climate.night, STILL || paused ? 0 : speed.rush)
     lamps.update(dt, b.x, b.z, { x: b.x + Math.sin(b.yaw) * 16, z: b.z + Math.cos(b.yaw) * 16 }, ox, oz, climate.night, gl.domElement.height)
 
     // ---- sun follows, snapped to shadow texels so edges do not crawl
@@ -600,9 +610,11 @@ function Ride() {
     if (curtain.current === -2) {
       // Lights, sky and fog are as they will be, so what is prepared now is what will be used.
       curtain.current = -1
+      waitFor('light')
       const lift = () => {
         if (curtain.current >= 0) return
         curtain.current = 0
+        waitFor('road')
         parts.root.visible = true
       }
       readyShaders().then(lift, lift)
@@ -613,7 +625,7 @@ function Ride() {
   return null
 }
 
-/** What the controller is made to feel in Manual mode. */
+/** What the controller is made to feel. */
 const feel = new Feel()
 
 /** Shows the teacher what the bike is doing. */

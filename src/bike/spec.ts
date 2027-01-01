@@ -153,7 +153,7 @@ export const BIKES: Record<BikeId, BikeSpec> = {
     mass: 254, power: 29500, maxAccel: 6.3, drag: 0.0013, brake: 9.2, wheelbase: 1.377, wheelRadius: 0.307,
     agility: 9.0, flick: 1.3, grip: 10.4, rough: 0.12, ease: 0.15,
     gears: [23.5, 16, 12.4, 10.2, 8.7, 7.7], shift: 0.13, idle: 1450, redline: 9000, torque: 0.74, flywheel: 0.95,
-    dive: 0.0085, rake: 0.43, eye: 1.54, thump: 0.3, clock: { of: 'speed', top: 180 },
+    dive: 0.0085, rake: 0.43, eye: 1.5, thump: 0.3, clock: { of: 'speed', top: 180 },
     voice: { fires: [0], boom: 90, bark: 325, tight: 1.8, rasp: 0.95, tick: 0.02, lope: 0.25, echo: 0 },
   },
 }

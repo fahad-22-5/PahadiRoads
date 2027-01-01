@@ -121,6 +121,8 @@ canvas { display: block; touch-action: none; }
 .menu dt { font-weight: 600; }
 .menu dd { margin: 0; }
 .menu button { width: 100%; padding: 11px; font: 400 20px/1.2 'Yatra One', serif; color: var(--cream); background: var(--teal); border: 0; border-radius: 4px; cursor: pointer; }
+.menu .maker { margin: 12px 0 0; text-align: center; }
+.menu .maker .folio { color: var(--cream); background: var(--maroon); }
 .menu button:hover { background: #0f4648; }
 .menu :focus-visible { outline: 3px solid var(--mustard); outline-offset: 2px; }
 
@@ -257,6 +259,7 @@ canvas { display: block; touch-action: none; }
 @media (prefers-reduced-motion: reduce) { .garage, .notice, .stats i { animation: none; transition: none; } }
 
 /* What the road has to offer next. */
+.menu .cannot { margin: 0; font-size: 0.8rem; opacity: 0.7; }
 .hint {
   position: fixed; left: 50%; bottom: max(30px, env(safe-area-inset-bottom)); transform: translateX(-50%); margin: 0; padding: 7px 18px; pointer-events: none;
   background: var(--teal); color: var(--cream); border: 3px solid var(--mustard); border-radius: 6px; font-weight: 600; opacity: 0; transition: opacity .4s ease; white-space: nowrap;
@@ -420,7 +423,7 @@ html { -webkit-tap-highlight-color: transparent; }
 @media (max-width: 640px) {
   .photo-bar { bottom: 18px; width: calc(100vw - 36px); max-width: none; }
   .stroll, .stroll-lift { bottom: 262px; }
-  .title { inset: 11vh 16px auto; }
+  .title { inset: 9vh 24px auto; }
   .menu { padding: 18px 22px 20px; }
   .menu select, .menu input { width: 160px; }
   .menu dl { grid-template-columns: auto 1fr; }

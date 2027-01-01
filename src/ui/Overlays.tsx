@@ -1,27 +1,32 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Controls } from './Controls.tsx'
 import { endLesson, ride, school, startLesson } from '../core/ride.ts'
 import { controlsList, pressFor, useDevice, settle } from './keys.ts'
 import { clockText, WEATHER_NAMES, type WeatherChoice } from '../core/climate.ts'
-import { padName } from '../core/pad.ts'
+import { canShake, padName, shakePad } from '../core/pad.ts'
 import { handsOn, RIDING, type Riding } from '../core/modes.ts'
 import { useUi, type Quality } from '../core/store.ts'
+import { hang, raise, stick } from './veil.ts'
 
 export function Title() {
-  const title = useUi((s) => (s.title || (!!school && s.loading)) && !s.menu && !s.garage && !s.places && !s.photo && !s.passport)
-  const loading = useUi((s) => s.loading)
-  const failed = useUi((s) => s.failed)
+  const title = useUi((s) => s.title && !s.loading && !s.menu && !s.garage && !s.places && !s.photo && !s.passport)
   const { device, make } = useDevice()
   const go = device === 'touch' ? 'Tap to ride' : device === 'pad' ? `Squeeze ${pressFor('go', device, make)} to ride` : 'Press W or ↑ to ride'
   const more = device === 'touch' ? 'The bike rides itself until you take the bars' : device === 'pad' ? `Left stick steer · Right stick look · ${padName(make, 'lt')} brake · ${padName(make, 'a')} back brake · ${padName(make, 'b')} pull over · ${padName(make, 'start')} everything else` : 'W A S D ride · Drag to look around · Space back brake · T auto-ride · F pull over · C camera · P photo · B passport · G garage · J journeys · Esc settings'
   return (
-    <div className="title" data-show={title} data-tap={title && !loading && device === 'touch'} aria-hidden={!title} onClick={() => useUi.getState().set({ title: false })}>
-      <h1>Pahadi Roads</h1>
-      <p>{failed ? 'The bike could not be loaded. Check your connection, then refresh the page.' : loading ? 'Rolling out the bike…' : go}</p>
-      <p className="title-keys">{more}</p>
-    </div>
+    <>
+      <div className="title" data-show={title} data-tap={title && device === 'touch'} aria-hidden={!title} onClick={() => useUi.getState().set({ title: false })}>
+        <h1>Pahadi Roads</h1>
+        <p>{go}</p>
+        <p className="title-keys">{more}</p>
+      </div>
+      {title && <p className="credit"><Maker /></p>}
+    </>
   )
 }
+
+/** Who made this. The loading screen in index.html says the same. */
+const Maker = () => <>Built by Fahad Eqbal Hashmi <a className="folio" href="https://www.fahadeqbalhashmi.in" target="_blank" rel="noopener" title="Open my portfolio in a new tab">Portfolio<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 11l6-6M6 5h5v5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg></a></>
 
 /** Says something once, then goes away. */
 export function Notice() {
@@ -38,7 +43,18 @@ export function Notice() {
 
 export function Loading() {
   const loading = useUi((s) => s.loading)
-  return <div className="loading" data-show={loading} />
+  const failed = useUi((s) => s.failed)
+  const wall = useRef<HTMLDivElement>(null)
+  const before = useRef(false)
+  useLayoutEffect(() => hang(wall.current!), [])
+  useLayoutEffect(() => {
+    if (failed) return stick('The bike could not be loaded. Check your connection, then refresh the page.')
+    if (!loading) return
+    const lower = raise(before.current)
+    before.current = true
+    return lower
+  }, [loading, failed])
+  return <div ref={wall} />
 }
 
 /** In the lesson there is nowhere to go but on, or home. */
@@ -152,6 +168,9 @@ export function Menu() {
             <option value="ultra">Ultra, for strong graphics cards</option>
           </select>
         </label>
+        <label>Rush of speed
+          <input type="range" min={0} max={1} step={0.1} value={s.rush} onChange={(e) => s.set({ rush: +e.target.value })} />
+        </label>
         {s.quality !== 'low' && <>
           <label>Motion blur
             <input type="checkbox" checked={s.blur} onChange={(e) => s.set({ blur: e.target.checked })} />
@@ -182,6 +201,14 @@ export function Menu() {
             <input type="checkbox" checked={s.vibrate} onChange={(e) => s.set({ vibrate: e.target.checked })} />
           </label>
         )}
+        {device === 'pad' && s.vibrate && (canShake()
+          ? <label>How strong
+            <input type="range" min={0.2} max={1.6} step={0.1} value={s.shake} onChange={(e) => {
+              s.set({ shake: +e.target.value })
+              shakePad(0.45 * +e.target.value, 0.35 * +e.target.value, 180)
+            }} />
+          </label>
+          : <p className="cannot">This browser cannot shake this controller. Chrome and Edge can shake most.</p>)}
         <dl>
           {controlsList(device, s.padMake, handsOn(s.riding, ride.bike.spec, device) && s).map(([key, what]) => <Fragment key={key}><dt>{key}</dt><dd>{what}</dd></Fragment>)}
         </dl>
@@ -194,6 +221,7 @@ export function Menu() {
         {device !== 'keys' && <button className="quiet" onClick={() => s.set({ menu: false, photo: true })}>Take a photo</button>}
         {device !== 'keys' && <button className="quiet" onClick={() => { s.set({ menu: false }); act('reset') }}>Put the bike back in its lane</button>}
         <button onClick={() => s.set({ menu: false })} data-first ref={settle}>Back to the road</button>
+        <p className="maker"><Maker /></p>
       </section>
     </div>
   )

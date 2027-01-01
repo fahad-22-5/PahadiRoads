@@ -175,9 +175,10 @@ class Kit:
         return n if n <= lo else max(lo, 18 if 22 <= n < 40 else 0, round(n * self.q))
 
     # ---- shapes
-    def box(self, size, at=(0, 0, 0), col=0xffffff, x=0, y=0, z=0, bevel=0.0, taper=1.0, **k):
+    def box(self, size, at=(0, 0, 0), col=0xffffff, x=0, y=0, z=0, bevel=0.0, taper=1.0, plain=False, **k):
+        """plain keeps its bevels to one face each, for things there are hundreds of."""
         sx, sy, sz = (v / 2 for v in size)
-        fine = Kit.hero > 1 and min(size) > 0.005
+        fine = Kit.hero > 1 and min(size) > 0.005 and not plain
         if Kit.hero > 1:
             bevel = bevel or min(size) * 0.12
         bm = bmesh.new()

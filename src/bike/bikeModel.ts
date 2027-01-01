@@ -30,7 +30,7 @@ function bikeFinishes() {
   const paint = bikeMaterial()
   const lamp = hazy(new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffe2a8, roughness: 0.12 }), 'std')
   // Clear glass over the reflector: what shows is mostly what it reflects.
-  const glass = hazy(new THREE.MeshStandardMaterial({ color: 0xdfe6e8, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, envMapIntensity: 4 }), 'std')
+  const glass = hazy(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xdfe6e8, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.2, depthWrite: false, envMapIntensity: 4 }), 'std')
   // The beam itself, seen when mist, rain or snow hangs in it.
   const shaft = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,

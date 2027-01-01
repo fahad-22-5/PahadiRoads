@@ -96,7 +96,7 @@ export class Life {
     const g = new THREE.PlaneGeometry(1, 1, 1, 6).rotateX(-Math.PI / 2)
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-      uniforms: { ...atmos, uNight: { value: 0 } },
+      uniforms: { ...atmos, uLit: { value: 0 } },
       vertexShader: /* glsl */ `
         varying vec2 vAt; varying vec3 vP;
         void main(){
@@ -104,7 +104,7 @@ export class Life {
           gl_Position = projectionMatrix*viewMatrix*p;
         }`,
       fragmentShader: /* glsl */ `
-        varying vec2 vAt; varying vec3 vP; uniform float uNight;
+        varying vec2 vAt; varying vec3 vP; uniform float uLit;
         ${ATMOS_GLSL}
         void main(){
           // Bright just ahead of the bumper, spreading and fading with distance.
@@ -112,7 +112,7 @@ export class Life {
           float side = abs(vAt.x - .5)*2./wide;
           float beam = smoothstep(1., .1, side)*smoothstep(0., .10, along)*pow(max(0., 1. - along), 1.5);
           vec3 ground = vec3(.5 + .5*tn(vP.xz*3.)) ;
-          gl_FragColor = vec4(vec3(1., .80, .52)*ground*beam*.34*uNight*(1. - hazeAmount(cameraPosition, vP)), 1.);
+          gl_FragColor = vec4(vec3(1., .80, .52)*ground*beam*.34*uLit*(1. - hazeAmount(cameraPosition, vP)), 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -279,7 +279,7 @@ export class Life {
     this.table.needsUpdate = true
     pools.count = this.lit
     pools.visible = this.lit > 0
-    pools.material.uniforms.uNight.value = night
+    pools.material.uniforms.uLit.value = night
     if (this.lit) pools.instanceMatrix.needsUpdate = true
     this.feet.count = this.stood
     this.feet.visible = this.stood > 0

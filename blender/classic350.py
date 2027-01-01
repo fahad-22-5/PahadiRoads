@@ -143,12 +143,7 @@ for s in (-1, 1):
 b.box((0.17, 0.27, 0.24), (0, 0.6, -0.225), 0x19191b, bevel=0.02, rough=0.7)
 
 # Engine: long-stroke single, black fins, polished covers.
-def smooth_(pts, n=6):
-    q = catmull([(*p, 0) for p in pts + pts[:3]], n)
-    return [(v.x, v.y) for v in q[n:n + len(pts) * n]]
-
-
-CASE = smooth_([(-0.235, 0.05), (-0.235, -0.045), (-0.205, -0.098), (-0.11, -0.112), (0.02, -0.118), (0.115, -0.10), (0.158, -0.035), (0.150, 0.045), (0.095, 0.108), (-0.02, 0.118), (-0.13, 0.105), (-0.20, 0.09)])
+CASE = smooth_loop([(-0.235, 0.05), (-0.235, -0.045), (-0.205, -0.098), (-0.11, -0.112), (0.02, -0.118), (0.115, -0.10), (0.158, -0.035), (0.150, 0.045), (0.095, 0.108), (-0.02, 0.118), (-0.13, 0.105), (-0.20, 0.09)])
 # Outlines are seen from the left, where ahead is towards -x; hence the turned sign.
 case = lambda grow=0.0: [(-p[0] * (1 + grow), p[1] * (1 + grow)) for p in CASE][::-1]
 for s in (-1, 1):
@@ -160,14 +155,6 @@ for i in range(5):
 for y, z in ((0.30, 0.225), (0.47, -0.15), (0.275, -0.165)):
     b.cyl((0, y, z), (1, 0, 0), 0.017, 0.12, ENGINE, 14, bevel=0.003, rough=0.45, metal=0.5)
     b.cyl((0, y, z), (1, 0, 0), 0.007, 0.15, CHROME, 8, bevel=0.001, **chrome)
-
-
-def stadium(r0, r1, d, n=22, dy=0.0):
-    """Two circles and their tangents: the usual shape of an engine cover."""
-    t = math.asin((r0 - r1) / d)
-    front = [(-(math.cos(a) * r0), math.sin(a) * r0) for a in [-math.pi / 2 - t + (math.pi + 2 * t) * i / n for i in range(n + 1)]]
-    back = [(-(-d + math.cos(a) * r1), dy + math.sin(a) * r1) for a in [math.pi / 2 + t + (math.pi - 2 * t) * i / n for i in range(n + 1)]]
-    return (front + back)[::-1]
 
 
 polish = dict(rough=0.22, metal=0.92)
@@ -187,14 +174,6 @@ for s, zc, r in ((-1, 0.12, 0.112), (1, 0.15, 0.104)):
 b.lathe([(0.016, 0), (0.016, 0.004), (0.0185, 0.006), (0.0185, 0.016), (0.014, 0.019), (0, 0.019)], (-0.118, 0.448, 0.055), (-1, 0.25, 0), BLACK, 14, rough=0.5)
 bolts(b, (0.0, 0.243, 0.05), (0, -1, 0), 0, 1, 0.011, 0.010)
 tilt = 6
-
-
-def slab(w, d, r, n=7):
-    """Rounded rectangle, w across and d deep."""
-    out = []
-    for cx, cy, a0 in ((1, 1, 0), (-1, 1, 90), (-1, -1, 180), (1, -1, 270)):
-        out += [(cx * (w / 2 - r) + r * math.cos(math.radians(a0 + 90 * i / n)), cy * (d / 2 - r) + r * math.sin(math.radians(a0 + 90 * i / n))) for i in range(n + 1)]
-    return out
 
 
 lean = (0, math.cos(math.radians(tilt)), math.sin(math.radians(tilt)))
@@ -286,8 +265,9 @@ for s in (-1, 1):
     # Pilot lamps, the "tiger eyes".
     f.lathe([(0.021, 0), (0.021, 0.02), (0.016, 0.026)], (s * 0.093, 1.008, 0.532), (s * 0.12, 0.1, 1), CHROME, 12, **chrome)
     f.lathe([(0.017, 0.0225), (0, 0.029)], (s * 0.093, 1.008, 0.532), (s * 0.12, 0.1, 1), 0xf4ead0, 12, rough=0.15)
-f.box((0.235, 0.026, 0.066), (0, 1.02, 0.452), BLACK, x=-22, bevel=0.009, **fr)
-f.box((0.235, 0.03, 0.066), (0, 0.835, 0.53), BLACK, x=-22, bevel=0.009, **fr)
+YOKE = Fork((0, 0.331, 0.74), math.radians(22.5), 0.003, 0.090)
+YOKE.clamp(f, 1.017, 0.024, CHROME)
+YOKE.clamp(f, 0.835, 0.030, None)
 # Casquette: one painted shell from fork to headlight, with a peaked brim.
 HL = Vector((0, 0.948, 0.6))
 f.lathe([(p.x, p.y) for p in catmull([(0.0, -0.185, 0), (0.052, -0.178, 0), (0.083, -0.145, 0), (0.1, -0.085, 0), (0.106, -0.02, 0), (0.106, 0.018, 0)], 4)], HL, (0, -0.02, 1), PAINT, 36, **gloss)
@@ -302,13 +282,10 @@ f.sheet(brim, 28, 4, PAINT, **gloss)
 f.tube([brim(i / 24, 1) for i in range(25)], 0.0017, PAINT, 5, **gloss)
 BARS = Bars(f, [(0, 1.062, 0.432), (0.07, 1.066, 0.432), (0.14, 1.112, 0.415), (0.235, 1.134, 0.365), (0.31, 1.122, 0.312), (0.41, 1.104, 0.25)], CHROME, chrome, 0.011,
             mirror=((0.325, 1.285, 0.365), 0.054, CHROME, chrome), lever=(CHROME, chrome), hose=(0.045, 0.9, 0.45))
-for s in (-1, 1):
-    f.box((0.026, 0.034, 0.042), (s * 0.055, 1.055, 0.434), CHROME, x=-22, bevel=0.006, **chrome)
-    for d in (-0.012, 0.012):
-        bolts(f, (s * 0.055, 1.071, 0.428 + d), (0, 1, -0.4), 0, 1, 0.0045, 0.004)
+risers(f, (0.055,), (1.032, 0.442), (1.0645, 0.432), CHROME, chrome)
 # Speedo set in the top, facing the rider, with a small fuel gauge beside the key.
 CLOCK = dial(f, (0, 1.056, 0.508), (0, 1, -0.62), 0.055, top=160, step=20)
-f.cyl((-0.052, 1.037, 0.448), (0, 1, -0.5), 0.011, 0.02, CHROME, 10, bevel=0.002, **chrome)
+ignition(f, (-0.078, 1.034, 0.488), (0, 0.9, -0.43))
 caliper(f, AXF, 0.146, 1, 0.0)
 # Gaiters over the stanchions' tops, axle clamps, and a reflector on each leg.
 for s in (-1, 1):

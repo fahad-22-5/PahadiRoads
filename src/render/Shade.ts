@@ -26,7 +26,11 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
         vec2 by = abs( vDirectionalShadowCoord[ 1 ].xy - .5 );
         if ( max( by.x, by.y ) < .5 ) {
           sh = directionalLightShadows[ 1 ];
-          open = min( open, getShadow( directionalShadowMap[ 1 ], sh.shadowMapSize, sh.shadowIntensity, sh.shadowBias, sh.shadowRadius, vDirectionalShadowCoord[ 1 ] ) );
+          #ifdef SHADOWMAP_TYPE_PCF
+            open = min( open, evenShadow( directionalShadowMap[ 1 ], sh.shadowMapSize, sh.shadowIntensity, sh.shadowBias, vDirectionalShadowCoord[ 1 ] ) );
+          #else
+            open = min( open, getShadow( directionalShadowMap[ 1 ], sh.shadowMapSize, sh.shadowIntensity, sh.shadowBias, sh.shadowRadius, vDirectionalShadowCoord[ 1 ] ) );
+          #endif
         }
       #endif
       directLight.color *= open;
@@ -36,6 +40,33 @@ THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begi
 #endif`,
 )
 
+/**
+ * three.js softens shadows by scattering a few samples at random, which shows as a pattern of dots on smooth paint seen
+ * from the saddle. The bike's own picture is read with nine even samples instead (the well-known 5 x 5 tent), free of noise.
+ */
+THREE.ShaderChunk.shadowmap_pars_fragment += /* glsl */ `
+#if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS > 1
+  float evenShadow( sampler2DShadow map, vec2 size, float strength, float bias, vec4 at ) {
+    vec3 c = at.xyz / at.w;
+    #ifdef USE_REVERSED_DEPTH_BUFFER
+      c.z -= bias;
+    #else
+      c.z += bias;
+    #endif
+    if ( c.z > 1. ) return 1.;
+    vec2 uv = c.xy * size + .5, base = floor( uv ), f = uv - base;
+    base -= .5;
+    vec2 w0 = 4. - 3. * f, w1 = vec2( 7. ), w2 = 1. + 3. * f;
+    vec2 a = ( base + ( 3. - 2. * f ) / w0 - 2. ) / size, b = ( base + ( 3. + f ) / w1 ) / size, d = ( base + f / w2 + 2. ) / size;
+    float lit = w0.x * w0.y * texture( map, vec3( a.x, a.y, c.z ) ) + w1.x * w0.y * texture( map, vec3( b.x, a.y, c.z ) ) + w2.x * w0.y * texture( map, vec3( d.x, a.y, c.z ) )
+      + w0.x * w1.y * texture( map, vec3( a.x, b.y, c.z ) ) + w1.x * w1.y * texture( map, vec3( b.x, b.y, c.z ) ) + w2.x * w1.y * texture( map, vec3( d.x, b.y, c.z ) )
+      + w0.x * w2.y * texture( map, vec3( a.x, d.y, c.z ) ) + w1.x * w2.y * texture( map, vec3( b.x, d.y, c.z ) ) + w2.x * w2.y * texture( map, vec3( d.x, d.y, c.z ) );
+    return mix( 1., lit / 144., strength );
+  }
+#endif`
+
+/** How deep the picture of the nearer sixty metres is, in metres. */
+export const SUN_REACH = 420
 const NEAR = 5
 const FAR = 250
 
@@ -62,14 +93,14 @@ export class Shade {
     THREE.InstancedMesh.prototype.onAfterShadow = function (this: THREE.InstancedMesh, ...a) {
       if (a[3] === near.shadow.camera) this.count = kept.get(this) ?? this.count
     }
-    for (const [l, r, size, bias] of [[near, NEAR, 1024, 0.006], [this.far, FAR, 2048, 0.22]] as const) {
+    for (const [l, r, size, bias] of [[near, NEAR, 1024, 0.004], [this.far, FAR, 2048, 0.22]] as const) {
       const c = l.shadow.camera
       c.left = c.bottom = -r
       c.right = c.top = r
       c.near = 1
       c.far = r === NEAR ? 60 : 900
       l.shadow.mapSize.set(size, size)
-      l.shadow.bias = r === NEAR ? -0.0006 : -0.0003
+      l.shadow.bias = r === NEAR ? -0.001 : -0.0003
       l.shadow.normalBias = bias
       l.shadow.radius = r === NEAR ? 1.6 : 1
     }
@@ -78,6 +109,14 @@ export class Shade {
 
   /** How many shadow pictures: none, two or three. */
   set tier(n: 0 | 2 | 3) {
+    const { shadow } = this.near
+    // Fine enough on a fast machine that nothing on the bike has steps in its shadow from the saddle.
+    const size = n > 2 ? 2048 : 1024
+    if (shadow.mapSize.x !== size) {
+      shadow.mapSize.set(size, size)
+      shadow.map?.dispose()
+      shadow.map = null
+    }
     this.near.visible = this.near.castShadow = n > 1
     this.far.visible = this.far.castShadow = n > 2
     this.stale = true

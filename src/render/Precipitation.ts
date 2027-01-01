@@ -17,6 +17,9 @@ float beam(vec3 p){
   return uLamp * smoothstep(.86, .985, dot(v/max(d,.01), uLampDir)) * exp(-d*.07);
 }`
 
+/** Specks of dust and insects in the air. Few, because they are only there to be rushed past. */
+const MOTES = 420
+
 /**
  * Rain and snow in a box that travels with the camera. Drops wrap around the
  * box in the shader, so there is nothing to update per drop and one draw each.
@@ -27,6 +30,8 @@ export class Precipitation {
   density = 1
   private rain: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
   private snow: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
+  private motes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
+  private hung = new THREE.Vector3()
   private fell = new THREE.Vector3()
   private drift = new THREE.Vector3()
   private lamp = { uLampAt: { value: new THREE.Vector3() }, uLampDir: { value: new THREE.Vector3(0, 0, 1) }, uLamp: { value: 0 } }
@@ -43,7 +48,7 @@ export class Precipitation {
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
         uniforms: {
           ...atmos, ...this.lamp,
-          uBox: { value: BOX }, uShift: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() }, uStreak: { value: new THREE.Vector3() },
+          uBox: { value: BOX }, uShift: { value: new THREE.Vector3() }, uFwd: { value: new THREE.Vector3() }, uStreak: { value: new THREE.Vector3() }, uShow: { value: 0 },
         },
         vertexShader: HEAD + vertex,
         fragmentShader: `varying vec2 vQ; varying float vA; varying float vBeam;\n${ATMOS_GLSL}\n${fragment}`,
@@ -101,10 +106,33 @@ export class Precipitation {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`)
+    this.motes = make(/* glsl */ `
+      void main(){
+        // The rain's box, squeezed: nearly all of them pass within a few metres.
+        vec3 b = uBox;
+        vec3 rel = (mod(seed.xyz*b + uShift, b) - b*.5)*vec3(1., .5, 1.) + uFwd*12.;
+        vec3 p = cameraPosition + rel;
+        float d = length(rel);
+        vec3 along = uStreak*(.6 + .8*seed.w);
+        vec3 side = normalize(cross(along, rel));
+        vQ = position.xy;
+        p += along*position.y + side*position.x*max(.0028, d*.0009)*(.7 + .8*seed.w);
+        vA = smoothstep(1.1, 3., d) * (1. - smoothstep(14., 24., d));
+        vBeam = beam(p);
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+      }`, /* glsl */ `
+      uniform float uShow;
+      void main(){
+        vec3 c = mix(uHorizon*1.35, vec3(1.,.95,.85)*max(uHorizon.r, uHorizon.g), .4) + vec3(1.,.90,.70)*vBeam*1.3;
+        float a = (1. - vQ.x*vQ.x) * smoothstep(0., .3, vQ.y) * smoothstep(1., .45, vQ.y);
+        gl_FragColor = vec4(c, a*vA*uShow*(.42 + min(.4, vBeam*.5)));
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`)
   }
 
   /** `cam` is the camera in world space; `fwd` where it looks; the bike's velocity makes drops slant. */
-  update(dt: number, c: Climate, cam: { x: number; y: number; z: number }, fwd: THREE.Vector3, vx: number, vz: number, lampAt: THREE.Vector3, lampDir: THREE.Vector3, lamp: number) {
+  update(dt: number, c: Climate, cam: { x: number; y: number; z: number }, fwd: THREE.Vector3, vx: number, vz: number, lampAt: THREE.Vector3, lampDir: THREE.Vector3, lamp: number, rush = 0) {
     this.lamp.uLampAt.value.copy(lampAt)
     this.lamp.uLampDir.value.copy(lampDir)
     this.lamp.uLamp.value = lamp
@@ -123,10 +151,14 @@ export class Precipitation {
     }
     run(this.rain, c.rain, 9.5, this.fell, 0.034)
     run(this.snow, c.snow, 1.25, this.drift, 0.006)
+    // Rain washes the air clean, and snow is streak enough by itself.
+    const show = rush * (1 - Math.min(1, c.rain * 3)) * (1 - Math.min(1, c.snow * 3))
+    run(this.motes, show > 0.02 ? MOTES / MOST / Math.max(0.2, this.density) : 0, 0.05, this.hung, 0.026)
+    this.motes.material.uniforms.uShow.value = show
   }
 
   dispose() {
-    for (const m of [this.rain, this.snow]) {
+    for (const m of [this.rain, this.snow, this.motes]) {
       m.geometry.dispose()
       m.material.dispose()
     }

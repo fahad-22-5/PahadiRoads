@@ -41,3 +41,30 @@ export function findPad(): Gamepad | null {
   return pads.find((p) => p.index === last) ?? pads.find((p) => p.mapping === 'standard') ?? pads[0] ?? null
 }
 export const padBusy = touched
+
+type Motor = GamepadHapticActuator & { effects?: string[]; pulse?: (strength: number, ms: number) => Promise<boolean> }
+/** Firefox keeps its motors in a list of their own. */
+const motorOf = (p: Gamepad | null) => (p?.vibrationActuator ?? (p as unknown as { hapticActuators?: Motor[] } | null)?.hapticActuators?.[0] ?? null) as Motor | null
+/** Whether the browser offers a way to shake the controller in use. Not every one does, and some only for some controllers. */
+export const canShake = () => {
+  const m = motorOf(findPad())
+  return !!(m?.playEffect ?? m?.pulse)
+}
+/** Turns both motors, and those in the triggers where there are any. Says whether the browser would have it. */
+export function shakePad(low: number, high: number, ms: number, left = 0, right = 0): boolean {
+  const m = motorOf(findPad())
+  const top = (x: number) => Math.min(1, Math.max(0, x))
+  const both = { duration: ms, strongMagnitude: top(low), weakMagnitude: top(high) }
+  // Some browsers refuse by throwing, some by a promise that fails. Riding goes on either way.
+  try {
+    const done = m?.playEffect
+      ? m.effects?.includes('trigger-rumble')
+        ? m.playEffect('trigger-rumble' as GamepadHapticEffectType, { ...both, leftTrigger: top(left), rightTrigger: top(right) } as GamepadEffectParameters)
+        : m.playEffect('dual-rumble', both)
+      : m?.pulse?.(top(Math.max(low, high * 0.7)), ms)
+    void (done as Promise<unknown> | undefined)?.catch(() => {})
+    return !!done
+  } catch {
+    return false
+  }
+}

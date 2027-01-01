@@ -16,6 +16,13 @@ const TICK = 1 / 120
 /** What is drawn part-way between two of those steps. */
 const DRAWN = ['s', 'd', 'psi', 'lean', 'barAngle', 'pitch', 'heave', 'lift', 'slide', 'wheel', 'wheelR'] as const
 
+/** How high a speed breaker lifts a wheel that is `x` metres from the middle of it. */
+export const humpAt = (x: number) => (Math.abs(x) < 0.9 ? 0.09 * Math.cos((Math.abs(x) / 0.9) * Math.PI * 0.5) ** 2 : 0)
+/** How high the road itself lifts a wheel at `f` metres along it: patches and seams in good tar, stones and potholes where there are any. */
+export const grainAt = (f: number, gravel: number, broken: number, rough: number) =>
+  (Math.sin(f * 1.7) + Math.sin(f * 0.61 + 2) + 0.6 * Math.sin(f * 3.9)) * 0.0021
+  + (gravel * Math.sin(f * 5.3) * 0.02 + broken * (Math.sin(f * 1.13) * 0.024 + Math.sin(f * 2.7 + 1) * 0.018)) * (1 - 0.5 * rough)
+
 /** Rear brake alone: what it can do before the wheel locks, in m/s². */
 const REAR = 3.4
 
@@ -591,12 +598,8 @@ export class Bike {
 
     // ---- springs: each wheel follows its own piece of road, and the weight above is slow to follow
     const pitchGoal = clamp(-this.accel * sp.dive * 1.2, -0.085, 0.125)
-    const up = (at: number) => {
-      const x = Math.abs(world.bumpAt(at))
-      return x < 0.9 ? 0.09 * Math.cos((x / 0.9) * Math.PI * 0.5) ** 2 : 0
-    }
-    const coarse = (f: number) => (Math.sin(f * 1.7) + Math.sin(f * 0.61 + 2) + 0.6 * Math.sin(f * 3.9)) * 0.0021
-      + (this.gravel * Math.sin(f * 5.3) * 0.02 + this.broken * (Math.sin(f * 1.13) * 0.024 + Math.sin(f * 2.7 + 1) * 0.018)) * (1 - 0.5 * sp.rough)
+    const up = (at: number) => humpAt(world.bumpAt(at))
+    const coarse = (f: number) => grainAt(f, this.gravel, this.broken, sp.rough)
     const ahead2 = this.s + sp.wheelbase / 2
     const behind = this.s - sp.wheelbase / 2
     const hf = up(ahead2)

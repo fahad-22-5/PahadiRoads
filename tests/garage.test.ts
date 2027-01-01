@@ -1,10 +1,21 @@
+import { PerspectiveCamera } from 'three'
 import { describe, expect, it } from 'vitest'
 import { BIKE_IDS, BIKES } from '../src/bike/spec.ts'
 import { ADDON_IDS, ADDONS, balance, buy, look, mend, owns, PAINT_PRICE, repaint, toggle, type Item } from '../src/core/garage.ts'
+import { Garage } from '../src/garage/Garage.ts'
 
 const KM = 1000
 
 describe('garage', () => {
+  it('leaves the camera alone once it is closed', () => {
+    // A controller closes it in the middle of a frame. The rest of that frame used to slide the handlebars to the left for good.
+    const cam = new PerspectiveCamera(60, 1.8)
+    const was = cam.projectionMatrix.clone()
+    Garage.prototype.update.call({ inside: false } as unknown as Garage, 0.016, 1, cam, true)
+    expect(cam.view?.enabled ?? false).toBe(false)
+    expect(cam.projectionMatrix.equals(was)).toBe(true)
+  })
+
   it('starts everyone on a Classic 350 in its first colour with nothing to spend', () => {
     const o = mend({})
     expect(o.bikes).toEqual(['classic350'])

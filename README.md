@@ -2,6 +2,8 @@
 
 An endless motorcycle ride through the Indian hills, in the browser. No score and no finish line: just the road, the weather and five bikes, from Kasol and Spiti to Sikkim, Darjeeling, Meghalaya and Munnar.
 
+Built by [Fahad Eqbal Hashmi](https://www.fahadeqbalhashmi.in).
+
 Built with React, three.js and TypeScript. The bikes, rider and buildings are modelled by the Blender scripts in `blender/`. Ground, rock, road and trees come from photographed CC0 originals, and the far mountains from real heights, both listed in [CREDITS.md](CREDITS.md). All sound and music is synthesised while you ride. [PERFORMANCE.md](PERFORMANCE.md) has the frame times.
 
 ## Run it
@@ -20,7 +22,7 @@ Then open the address it prints. `npm run build` makes a production build in `di
 | W A S D or arrows | Ride |
 | Space | Back brake |
 | Drag, or hold V | Look around, look behind |
-| C | Change camera, including first person |
+| C | Change camera: first person, from behind, cinematic |
 | T | Auto-ride |
 | F | Pull over |
 | H | Horn |
@@ -28,7 +30,7 @@ Then open the address it prints. `npm run build` makes a production build in `di
 | P | Photo mode |
 | Esc | Menu and settings |
 
-A controller and touch screens work too.
+A controller and touch screens work too. A controller shakes with the engine, speed, speed breakers, potholes, rails, water, the brakes and the wind of passing trucks, in browsers that allow it. Settings has a slider for how strongly, and another, Rush of speed, for how much the view blurs, widens and shakes when you go fast.
 
 ## Manual mode
 

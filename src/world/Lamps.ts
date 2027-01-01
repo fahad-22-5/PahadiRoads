@@ -35,7 +35,7 @@ export class Lamps {
     g.setAttribute('tint', new THREE.BufferAttribute(this.tint, 1))
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { ...atmos, uPixels: { value: 900 }, uNight: { value: 0 } },
+      uniforms: { ...atmos, uPixels: { value: 900 }, uLit: { value: 0 } },
       vertexShader: /* glsl */ `
         attribute float tint; uniform float uPixels; uniform float uTime; varying float vTint; varying vec3 vP; varying float vNear;
         void main(){
@@ -46,13 +46,13 @@ export class Lamps {
           gl_PointSize = clamp(uPixels*3.2/max(1., -v.z), 4.4, 14.);
         }`,
       fragmentShader: /* glsl */ `
-        varying float vTint; varying vec3 vP; varying float vNear; uniform float uNight;
+        varying float vTint; varying vec3 vP; varying float vNear; uniform float uLit;
         ${ATMOS_GLSL}
         void main(){
           float r = length(gl_PointCoord - .5)*2.;
           float a = smoothstep(1., .0, r); a *= a;
           vec3 c = mix(vec3(1.,.34,.06), vec3(1.,.52,.17), vTint);
-          gl_FragColor = vec4(c*1.5*a*uNight*vNear*(1. - hazeAmount(cameraPosition, vP)), 1.);
+          gl_FragColor = vec4(c*1.5*a*uLit*vNear*(1. - hazeAmount(cameraPosition, vP)), 1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
@@ -92,7 +92,7 @@ export class Lamps {
   update(dt: number, px: number, pz: number, ahead: { x: number; z: number }, ox: number, oz: number, night: number, height: number) {
     const w = this.world
     const u = this.points.material.uniforms
-    u.uNight.value = night
+    u.uLit.value = night
     u.uPixels.value = height
     this.points.visible = night > 0.02
 

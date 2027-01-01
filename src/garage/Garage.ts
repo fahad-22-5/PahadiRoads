@@ -4,7 +4,7 @@ import type { Place } from '../audio/nature.ts'
 import type { BikeStand } from '../bike/bikeModel.ts'
 import { Bike } from '../bike/physics.ts'
 import type { BikeSpec } from '../bike/spec.ts'
-import { bikeMaterial, loadKit } from '../render/assets.ts'
+import { behind, bikeMaterial, loadKit } from '../render/assets.ts'
 import { atmos } from '../render/atmosphere.ts'
 import { visor } from '../render/visor.ts'
 import { clamp, damp, lerp } from '../world/noise.ts'
@@ -115,6 +115,7 @@ export class Garage {
     this.group.visible = true
     const s = this.sun.shadow
     const c = s.camera
+    behind.uShy.value = 0
     this.kept = [c.right, s.bias, s.normalBias, s.radius]
     c.left = c.bottom = -2.4
     c.right = c.top = 2.4
@@ -160,6 +161,8 @@ export class Garage {
   }
 
   update(dt: number, t: number, cam: THREE.PerspectiveCamera, ready: boolean) {
+    // Once left, its light and its shifted picture must not reach the ride.
+    if (!this.inside) return
     // ---- light
     const { sun, fill, scene } = this
     scene.environment = this.env!.texture

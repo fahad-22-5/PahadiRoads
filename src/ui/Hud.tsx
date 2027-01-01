@@ -6,7 +6,7 @@ import { loop, ride, school } from '../core/ride.ts'
 import { ahead, wayLeft } from '../core/ahead.ts'
 import { TANK } from '../core/stops.ts'
 import { RIDING } from '../core/modes.ts'
-import { useUi } from '../core/store.ts'
+import { HOME_VIEW, useUi } from '../core/store.ts'
 import type { Mark } from '../core/passport.ts'
 import { REGIONS } from '../world/regions.ts'
 import { Dash } from './Dash.tsx'
@@ -37,7 +37,7 @@ export function Hud() {
   const stall = useRef<HTMLDivElement>(null)
   const hint = useRef<HTMLButtonElement>(null)
   const board = useRef<HTMLSpanElement>(null)
-  const title = useUi((s) => s.title || s.garage || s.places || s.photo || s.passport || !!s.rest)
+  const title = useUi((s) => s.title || s.loading || s.garage || s.places || s.photo || s.passport || !!s.rest)
   const stone = useRef<HTMLDivElement>(null)
   const place = useRef<HTMLSpanElement>(null)
   const left = useRef<HTMLElement>(null)
@@ -96,7 +96,7 @@ export function Hud() {
       state.current!.textContent = [
         ui.auto ? 'Auto-ride' : b.cruise > 0 && `Holding ${Math.round(b.cruise * 3.6)} km/h`, !ui.auto && ui.riding !== 'easy' && RIDING[ui.riding === 'manual' && !box ? 'semi' : ui.riding][0],
         loop.time < loop.wordUntil && loop.word, b.held && !school?.hold && 'Hill hold', loop.signal !== 0 && loop.flash !== 0 && !(box && ui.dash) && (loop.signal < 0 ? '◀ left' : 'right ▶'),
-        low && `Fuel for ${Math.round(ride.fuel * TANK)} km`, ui.camera !== 'chase' && `${ui.camera} camera`, ui.muted && 'Muted',
+        low && `Fuel for ${Math.round(ride.fuel * TANK)} km`, ui.camera !== HOME_VIEW && `${ui.camera} camera`, ui.muted && 'Muted',
       ].filter(Boolean).join(' · ')
       // The lesson begins with a cold engine, and says so itself.
       const dead = !!box && !box.on && box.cranking === 0 && !(school && !box.stalled)
